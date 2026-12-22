@@ -1,0 +1,7 @@
+# Cofres, backups e arquivos de ciclo nunca entram no Git
+tutoria-pei-*.json
+*cofre*.json
+*-arquivo.json
+*.vault.json
+.env
+.env.*

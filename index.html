@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123c33">
+  <meta name="description" content="Protótipo da Tutoria PEI com dados fictícios, cofre cifrado e sincronização preparada para o Google Drive pessoal.">
+  <title>Tutoria PEI: protótipo</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css?v=0.2.2">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+
+  <section id="lockScreen" class="lock-screen" aria-labelledby="lockTitle">
+    <div class="lock-card">
+      <div class="brand-mark" aria-hidden="true">TP</div>
+      <p class="eyebrow">Ferramenta pessoal do Prof. Alê</p>
+      <h1 id="lockTitle">Tutoria PEI</h1>
+      <p class="lock-lead">Protótipo com estudantes fictícios. Os dados ficam em um cofre cifrado neste aparelho. Para o Drive pessoal vai somente o cofre fechado.</p>
+
+      <div class="demo-warning" role="note">
+        <strong>Ambiente de demonstração:</strong> não cadastre aluno real neste protótipo.
+      </div>
+
+      <form id="vaultForm" class="vault-form">
+        <label for="vaultPassword">Senha do cofre</label>
+        <input id="vaultPassword" name="password" type="password" autocomplete="current-password" minlength="8" required placeholder="Crie ou digite a senha do cofre">
+        <p class="field-help">Na primeira abertura, a senha cria o cofre de demonstração e gera uma chave de recuperação para anotar fora do celular e do laptop.</p>
+        <button id="unlockButton" class="button primary large" type="submit">Abrir ou criar cofre de demonstração</button>
+        <button id="showRecoveryButton" class="button ghost large" type="button">Esqueci a senha, usar chave de recuperação</button>
+        <p id="lockMessage" class="form-message" role="status" aria-live="polite"></p>
+      </form>
+
+      <section id="recoveryCreatePanel" class="recovery-panel" hidden aria-labelledby="recoveryCreateTitle">
+        <h2 id="recoveryCreateTitle">Anote a chave de recuperação</h2>
+        <p>Esta chave abre o cofre se a senha for esquecida. Anote em papel ou em local seguro fora do celular e do laptop. Não envie a chave para ninguém.</p>
+        <output id="recoveryKeyOutput" class="recovery-key" aria-label="Chave de recuperação"></output>
+        <label class="check-row"><input id="recoverySavedCheck" type="checkbox"> Anotei a chave fora dos dois aparelhos e vou testar a recuperação com dados fictícios.</label>
+        <button id="confirmRecoveryButton" class="button primary large" type="button" disabled>Confirmar e entrar</button>
+        <button id="cancelRecoveryCreateButton" class="button ghost large" type="button">Cancelar criação</button>
+      </section>
+
+      <form id="recoveryForm" class="vault-form" hidden>
+        <h2>Recuperar acesso</h2>
+        <label for="recoveryKeyInput">Chave de recuperação</label>
+        <input id="recoveryKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
+        <label for="recoveryNewPassword">Nova senha do cofre</label>
+        <input id="recoveryNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
+        <p class="field-help">A chave continua válida depois da troca de senha. Guarde a anotação fora dos aparelhos.</p>
+        <button id="recoverButton" class="button primary large" type="submit">Abrir com a chave e definir nova senha</button>
+        <button id="cancelRecoveryButton" class="button ghost large" type="button">Voltar para a senha</button>
+        <p id="recoveryMessage" class="form-message" role="status" aria-live="polite"></p>
+      </form>
+
+      <div class="lock-points">
+        <span>Código separado dos dados</span>
+        <span>Sem conta da SEDUC</span>
+        <span>Backup cifrado</span>
+      </div>
+    </div>
+  </section>
+
+  <div id="appShell" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Navegação principal">
+      <div class="sidebar-brand">
+        <div class="brand-mark small" aria-hidden="true">TP</div>
+        <div>
+          <strong>Tutoria PEI</strong>
+          <span>Protótipo fictício</span>
+        </div>
+      </div>
+
+      <nav class="main-nav">
+        <button class="nav-button active" type="button" data-view="painel">Painel</button>
+        <button class="nav-button" type="button" data-view="tutorados">Tutorados</button>
+        <button class="nav-button" type="button" data-view="presenca">Presença</button>
+        <button class="nav-button" type="button" data-view="registros">Registros</button>
+        <button class="nav-button" type="button" data-view="cofre">Cofre e Drive</button>
+      </nav>
+
+      <div class="sidebar-status">
+        <span id="syncStatus">Cofre aberto neste aparelho</span>
+        <button id="endDayButton" class="button secondary" type="button" hidden>Encerrar dia</button>
+        <button id="lockButton" class="button ghost" type="button">Bloquear agora</button>
+      </div>
+    </aside>
+
+    <main id="conteudo" class="main-content" tabindex="-1">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Acolhimento, presença e Projeto de Vida</p>
+          <h2 id="viewTitle">Painel do tutor</h2>
+        </div>
+        <div class="topbar-actions">
+          <button id="newEventButton" class="button secondary" type="button">Novo registro</button>
+          <button id="newStudentButton" class="button primary" type="button">Novo tutorado</button>
+        </div>
+      </header>
+
+      <div class="demo-banner" role="note">
+        Dados fictícios para homologação. A base real de 2027 começará limpa, em cofre novo.
+      </div>
+
+      <section id="view-painel" class="view active" aria-labelledby="viewTitle">
+        <div id="statsGrid" class="stats-grid"></div>
+        <div class="dashboard-grid">
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Precisa da sua presença</h3>
+                <p>Alertas são tarefas de cuidado, não rótulos sobre o adolescente.</p>
+              </div>
+            </div>
+            <div id="alertsList" class="alerts-list"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Próximos passos</h3>
+                <p>Combinados, reuniões e retornos em aberto.</p>
+              </div>
+            </div>
+            <div id="nextStepsList" class="timeline-list compact"></div>
+          </section>
+        </div>
+
+        <section class="panel principles-panel">
+          <h3>Premissas que guiam a ferramenta</h3>
+          <div class="principles-grid">
+            <article><strong>Acolhimento</strong><span>Começar por quem o estudante é, seus sonhos e sua rede de apoio.</span></article>
+            <article><strong>Pedagogia da Presença</strong><span>Registrar escuta, combinados, retorno e presença real.</span></article>
+            <article><strong>Protagonismo Juvenil</strong><span>Metas construídas com o estudante, com a voz dele no registro.</span></article>
+            <article><strong>Corresponsabilidade</strong><span>Família e gestão entram com informação selecionada, sem acesso ao cofre.</span></article>
+          </div>
+        </section>
+      </section>
+
+      <section id="view-tutorados" class="view" aria-label="Tutorados">
+        <div class="toolbar panel">
+          <label class="search-field">
+            <span>Buscar tutorado</span>
+            <input id="studentSearch" type="search" placeholder="Nome, turma ou responsável">
+          </label>
+          <label>
+            <span>Turma</span>
+            <select id="classFilter"><option value="">Todas</option></select>
+          </label>
+        </div>
+        <div id="studentsGrid" class="students-grid"></div>
+      </section>
+
+      <section id="view-presenca" class="view" aria-label="Presença na tutoria">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h3>Presença na tutoria</h3>
+              <p>Marque a presença e, se ajudar, deixe uma nota curta do que foi observável no encontro. Sem nota de humor, gráfico ou etiqueta permanente.</p>
+            </div>
+            <label class="date-field">
+              <span>Data do encontro</span>
+              <input id="attendanceDate" type="date">
+            </label>
+          </div>
+          <div id="attendanceList" class="attendance-list"></div>
+        </section>
+      </section>
+
+      <section id="view-registros" class="view" aria-label="Registros">
+        <div class="toolbar panel">
+          <label>
+            <span>Tipo de registro</span>
+            <select id="eventTypeFilter">
+              <option value="">Todos</option>
+              <option value="tutoria-individual">Tutoria individual</option>
+              <option value="tutoria-coletiva">Tutoria coletiva</option>
+              <option value="conversa">Conversa</option>
+              <option value="ocorrencia">Ocorrência</option>
+              <option value="contato-responsavel">Contato com responsável</option>
+              <option value="convocacao">Convocação</option>
+              <option value="reuniao">Reunião</option>
+              <option value="busca-ativa">Busca ativa</option>
+              <option value="encaminhamento">Encaminhamento</option>
+              <option value="positivo">Positivo e valorização</option>
+            </select>
+          </label>
+          <label class="search-field">
+            <span>Buscar nos registros</span>
+            <input id="eventSearch" type="search" placeholder="Título, detalhe ou tutorado">
+          </label>
+        </div>
+        <section class="panel">
+          <div id="eventsList" class="timeline-list"></div>
+        </section>
+      </section>
+
+      <section id="view-cofre" class="view" aria-label="Cofre e Drive">
+        <div class="vault-grid">
+          <section class="panel">
+            <h3>Cofre cifrado</h3>
+            <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
+            <dl class="definition-list">
+              <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
+              <div><dt>Último backup</dt><dd id="lastBackup">-</dd></div>
+              <div><dt>Última sincronização</dt><dd id="lastSync">-</dd></div>
+              <div><dt>Conflitos preservados</dt><dd id="conflictCount">0</dd></div>
+            </dl>
+            <div class="button-row">
+              <button id="exportBackupButton" class="button primary" type="button">Exportar backup cifrado</button>
+              <label class="button secondary file-button">
+                Importar backup cifrado
+                <input id="importBackupInput" type="file" accept=".json,application/json">
+              </label>
+            </div>
+            <p class="field-help">O arquivo exportado pode ficar no seu Drive pessoal. Sem a senha do cofre, ele não revela os registros.</p>
+          </section>
+
+          <section class="panel">
+            <h3>Google Drive pessoal</h3>
+            <p>A sincronização automática usa a pasta oculta de dados do aplicativo no seu Drive pessoal. Ela exige um Client ID OAuth criado por você no Google Cloud e a ferramenta publicada em um endereço web autorizado.</p>
+            <label>
+              <span>Client ID OAuth</span>
+              <input id="driveClientId" type="text" placeholder="000000000000-exemplo.apps.googleusercontent.com" autocomplete="off">
+            </label>
+            <div class="button-row">
+              <button id="saveDriveConfigButton" class="button secondary" type="button">Salvar configuração</button>
+              <button id="syncDriveButton" class="button primary" type="button">Sincronizar agora</button>
+            </div>
+            <p id="driveMessage" class="form-message" role="status" aria-live="polite"></p>
+            <p class="field-help">Nenhuma conta da SEDUC é usada. A permissão pedida é somente a pasta de dados deste aplicativo, não o Drive inteiro.</p>
+          </section>
+
+          <section class="panel archive-panel">
+            <h3>Arquivar ciclo letivo</h3>
+            <p>Gera um arquivo cifrado separado do ciclo. A limpeza da base ativa só é liberada depois que você confirmar que salvou o arquivo. O backup baixado não é apagado.</p>
+            <div class="button-row">
+              <button id="archiveCycleButton" class="button primary" type="button">Baixar tutoria-pei-2027-arquivo.json</button>
+            </div>
+            <label class="check-row"><input id="archiveSavedCheck" type="checkbox" disabled> Confirmei que salvei o arquivo cifrado do ciclo em local seguro.</label>
+            <div class="button-row">
+              <button id="clearCycleButton" class="button danger" type="button" disabled>Limpar base ativa para o próximo ciclo</button>
+            </div>
+            <p id="archiveMessage" class="form-message" role="status" aria-live="polite"></p>
+          </section>
+
+          <section class="panel recovery-vault-panel">
+            <h3>Chave de recuperação</h3>
+            <p id="recoveryStatus">Verificando se este cofre tem chave de recuperação.</p>
+            <button id="createRecoveryButton" class="button secondary" type="button" hidden>Criar chave de recuperação para este cofre</button>
+            <p class="field-help">A chave deve ficar anotada fora do celular e do laptop. Teste a recuperação somente com dados fictícios antes de usar base real.</p>
+          </section>
+
+          <section class="panel conflicts-panel">
+            <h3>Conflitos entre aparelhos</h3>
+            <p>Quando celular e laptop editam o mesmo registro antes de sincronizar, as duas versões ficam preservadas. Compare lado a lado e escolha o que permanece.</p>
+            <div id="conflictsList" class="conflicts-list"></div>
+          </section>
+
+          <section class="panel danger-panel">
+            <h3>Recomeçar a demonstração</h3>
+            <p>Apaga o cofre fictício deste navegador e volta à tela inicial. Use somente para testar a criação do zero.</p>
+            <button id="resetDemoButton" class="button danger" type="button">Apagar cofre de demonstração</button>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="studentDialog" class="modal">
+    <form id="studentForm" method="dialog">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">Ficha do tutorado</p>
+          <h3 id="studentFormTitle">Novo tutorado fictício</h3>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
+      </div>
+      <input id="studentId" type="hidden">
+      <div class="form-grid">
+        <label>Nome<input id="studentName" required></label>
+        <label>Ano e turma<input id="studentClass" required placeholder="7º ano B"></label>
+        <label>Data de nascimento<input id="studentBirthDate" type="date"></label>
+        <label>Responsável<input id="guardianName"></label>
+        <label>Vínculo<input id="guardianRelation" placeholder="Mãe, pai, responsável legal"></label>
+        <label>Telefone do responsável<input id="guardianPhone" inputmode="tel"></label>
+        <label>Canal que mais funciona com a família
+          <select id="guardianPreferredChannel">
+            <option value="">Não informado</option>
+            <option>Ligação</option>
+            <option>WhatsApp áudio</option>
+            <option>WhatsApp texto</option>
+            <option>Presencial</option>
+            <option>E-mail</option>
+          </select>
+        </label>
+        <label>Telefone atualizado em<input id="guardianPhoneUpdatedAt" type="date"></label>
+        <label>E-mail do responsável<input id="guardianEmail" type="email"></label>
+        <label>Contato de emergência<input id="emergencyContact"></label>
+        <label class="full">Endereço restrito, somente se houver finalidade<input id="studentAddress"></label>
+        <label class="full">Sonho<textarea id="studentDream" rows="2"></textarea></label>
+        <label class="full">Projeto de Vida<textarea id="studentLifeProject" rows="3"></textarea></label>
+        <label class="full">Virtudes, habilidades e pontos positivos<textarea id="studentStrengths" rows="3"></textarea></label>
+        <label class="full">Pontos de atenção, em linguagem factual<textarea id="studentAttention" rows="3"></textarea></label>
+        <label class="full">Protagonismo Juvenil<textarea id="studentProtagonism" rows="3"></textarea></label>
+        <label class="full">Plano de cuidado e combinados<textarea id="studentCarePlan" rows="3"></textarea></label>
+        <label class="full">Observações restritas<textarea id="studentNotes" rows="3"></textarea></label>
+      </div>
+      <div class="modal-actions">
+        <button class="button ghost" type="button" data-close-dialog>Cancelar</button>
+        <button class="button primary" type="submit">Salvar no cofre</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="eventDialog" class="modal">
+    <form id="eventForm" method="dialog">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">Linha do tempo</p>
+          <h3>Novo registro</h3>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
+      </div>
+      <div class="form-grid">
+        <label>Tutorado<select id="eventStudent" required></select></label>
+        <label>Tipo
+          <select id="eventType" required>
+            <option value="tutoria-individual">Tutoria individual</option>
+            <option value="tutoria-coletiva">Tutoria coletiva</option>
+            <option value="conversa">Conversa</option>
+            <option value="ocorrencia">Ocorrência</option>
+            <option value="contato-responsavel">Contato com responsável</option>
+            <option value="convocacao">Convocação</option>
+            <option value="reuniao">Reunião</option>
+            <option value="busca-ativa">Busca ativa</option>
+            <option value="encaminhamento">Encaminhamento</option>
+            <option value="positivo">Positivo e valorização</option>
+          </select>
+        </label>
+        <label>Data<input id="eventDate" type="date" required></label>
+        <label>Situação
+          <select id="eventStatus">
+            <option value="concluido">Concluído</option>
+            <option value="aberto">Aberto</option>
+            <option value="agendado">Agendado</option>
+            <option value="aguardando-retorno">Aguardando retorno</option>
+          </select>
+        </label>
+        <label class="full">Título<input id="eventTitle" required></label>
+        <div class="structured-note full">
+          <strong>Registro sem misturar as vozes</strong>
+          <span>Preencha o que fizer sentido. A leitura do tutor é interpretação e fica fora do resumo para gestão.</span>
+        </div>
+        <div class="full template-row">
+          <button id="insertTemplateButton" class="button secondary small" type="button" disabled>Inserir estrutura acolhedora</button>
+          <span class="field-help">Disponível para contato com responsável e busca ativa. Preenche um esqueleto editável, nunca envia mensagem.</span>
+        </div>
+        <label class="full">Fato observado<textarea id="eventFact" rows="3" placeholder="O que foi visto ou aconteceu, sem juízo de valor"></textarea></label>
+        <label class="full">Relato do estudante ou de terceiro<textarea id="eventReport" rows="3" placeholder="O que a pessoa relatou, com as palavras dela quando possível"></textarea></label>
+        <label class="full">Leitura do tutor, interpretação<textarea id="eventTutorReading" rows="3" placeholder="Sua hipótese de cuidado, claramente como interpretação"></textarea></label>
+        <label class="full">Próximo passo ou combinado<textarea id="eventNextStep" rows="3" placeholder="Quem faz o quê, até quando"></textarea></label>
+        <label>Prazo ou retorno<input id="eventDueDate" type="date"></label>
+        <label>Visibilidade
+          <select id="eventVisibility">
+            <option value="restrito">Restrito ao tutor</option>
+            <option value="compartilhavel">Pode entrar em resumo para gestão</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="button ghost" type="button" data-close-dialog>Cancelar</button>
+        <button class="button primary" type="submit">Salvar registro</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="gradeDialog" class="modal small-modal">
+    <form id="gradeForm" method="dialog">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">Vida escolar</p>
+          <h3>Registrar nota e frequência</h3>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="full">Tutorado<select id="gradeStudent" required></select></label>
+        <label>Componente<input id="gradeSubject" required placeholder="Matemática"></label>
+        <label>Bimestre
+          <select id="gradeTerm">
+            <option>1º bimestre</option><option>2º bimestre</option><option>3º bimestre</option><option>4º bimestre</option>
+          </select>
+        </label>
+        <label>Nota<input id="gradeScore" type="number" min="0" max="10" step="0.1" required></label>
+        <label>Faltas no componente<input id="gradeAbsences" type="number" min="0" step="1" value="0"></label>
+        <label class="full">Observação<textarea id="gradeNote" rows="3"></textarea></label>
+      </div>
+      <div class="modal-actions">
+        <button class="button ghost" type="button" data-close-dialog>Cancelar</button>
+        <button class="button primary" type="submit">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="detailDialog" class="modal detail-modal">
+    <div class="modal-header">
+      <div>
+        <p class="eyebrow">Ficha e linha do tempo</p>
+        <h3 id="detailTitle">Tutorado</h3>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
+    </div>
+    <div id="detailContent"></div>
+  </dialog>
+
+  <dialog id="reportDialog" class="modal detail-modal">
+    <div class="modal-header">
+      <div>
+        <p class="eyebrow">Fronteira com a gestão</p>
+        <h3 id="reportTitle">Prévia seletiva do resumo</h3>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
+    </div>
+    <p class="field-help">Marque somente os blocos e registros necessários. Registros restritos, endereço, observações do tutor e leitura do tutor nunca entram.</p>
+    <div class="report-layout">
+      <section class="report-options" aria-label="Blocos do resumo">
+        <h4>Blocos</h4>
+        <label class="check-row"><input type="checkbox" data-report-block="guardian" checked> Responsável e canal de contato</label>
+        <label class="check-row"><input type="checkbox" data-report-block="lifeProject" checked> Projeto de Vida</label>
+        <label class="check-row"><input type="checkbox" data-report-block="protagonism" checked> Protagonismo Juvenil</label>
+        <label class="check-row"><input type="checkbox" data-report-block="grades" checked> Notas, faltas e tendência</label>
+        <label class="check-row"><input type="checkbox" data-report-block="events" checked> Registros compartilháveis selecionados</label>
+        <h4>Registros compartilháveis</h4>
+        <div id="reportEventOptions" class="report-event-options"></div>
+      </section>
+      <section class="report-preview" aria-label="Prévia do resumo">
+        <h4>Prévia</h4>
+        <div id="reportPreview"></div>
+      </section>
+    </div>
+    <div class="modal-actions">
+      <button class="button ghost" type="button" data-close-dialog>Cancelar</button>
+      <button id="printReportButton" class="button primary" type="button">Imprimir ou salvar em PDF</button>
+    </div>
+  </dialog>
+
+  <dialog id="daySummaryDialog" class="modal small-modal">
+    <div class="modal-header">
+      <div>
+        <p class="eyebrow">Fechamento do dia</p>
+        <h3>Resumo de pendências</h3>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog aria-label="Fechar">×</button>
+    </div>
+    <p class="field-help">A cópia automática não funcionou neste aparelho. O resumo está legível abaixo para selecionar e copiar manualmente.</p>
+    <textarea id="daySummaryText" rows="14" readonly></textarea>
+    <div class="modal-actions">
+      <button id="copyDaySummaryButton" class="button secondary" type="button">Tentar copiar de novo</button>
+      <button id="closeDaySummaryLockButton" class="button primary" type="button">Fechar e bloquear</button>
+    </div>
+  </dialog>
+
+  <section id="printArea" class="print-area" aria-hidden="true"></section>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js?v=0.2.2"></script>
+</body>
+</html>
