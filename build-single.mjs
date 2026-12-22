@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const output = process.argv[2] || path.join(dir, "..", "Tutoria-PEI-prototipo-v0.2.2-homologacao.html");
+const output = process.argv[2] || path.join(dir, "..", "Tutoria-PEI-prototipo-v0.2.3-homologacao.html");
 const [html, css, core, app] = await Promise.all([
   readFile(path.join(dir, "index.html"), "utf8"),
   readFile(path.join(dir, "styles.css"), "utf8"),
@@ -14,7 +14,7 @@ const [html, css, core, app] = await Promise.all([
 
 const coreInline = core.replace(/^export\s+/gm, "");
 const appInline = app.replace(/^import\s*\{[\s\S]*?\}\s*from\s*"\.\/core\.js\?v=[^"]+";\s*/m, "");
-const script = `${coreInline}\n\n${appInline}`.replaceAll("</script", "<\\/script");
+const script = `window.__TUTORIA_PEI_SINGLE_FILE__ = true;\n${coreInline}\n\n${appInline}`.replaceAll("</script", "<\\/script");
 const single = html
   .replace(/\s*<link rel="icon"[^>]*>/, "")
   .replace(/\s*<link rel="manifest"[^>]*>/, "")

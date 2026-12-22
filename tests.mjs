@@ -10,13 +10,18 @@ import {
   encryptState,
   encryptStateWithSession,
   eventMatchesSearch,
+  formatDate,
   gradeTrends,
+  isValidDriveClientId,
   mergeStates,
   normalizeState,
   recoverVaultEnvelope,
   resolveConflict,
   seedFictionalState,
+  studentMatchesSearch,
+  synchronizeVault,
   unlockVaultEnvelope,
+  vaultCode,
   welcomingTemplate
 } from "./core.js";
 
@@ -182,9 +187,24 @@ await test("canal familiar e data do telefone existem no cadastro fictício", ()
   const state = seedFictionalState();
   assert.ok(state.students.every((student) => student.guardianPreferredChannel));
   assert.ok(state.students.every((student) => /^\d{4}-\d{2}-\d{2}$/.test(student.guardianPhoneUpdatedAt)));
-  const report = buildManagementReport(state, state.students[0].id);
+  const closedByDefault = buildManagementReport(state, state.students[0].id);
+  assert.equal(closedByDefault.guardian, null);
+  assert.equal(closedByDefault.lifeProject, null);
+  assert.equal(closedByDefault.protagonism, null);
+  assert.equal(closedByDefault.grades.length, 0);
+  assert.equal(closedByDefault.events.length, 0);
+  const report = buildManagementReport(state, state.students[0].id, {
+    blocks: { guardian: true }
+  });
   assert.equal(report.guardian.preferredChannel, "WhatsApp áudio");
-  assert.equal(report.guardian.phoneUpdatedAt, "2026-12-10");
+  assert.equal(report.guardian.phone, "");
+  assert.equal(report.guardian.phoneUpdatedAt, "");
+  const withPhone = buildManagementReport(state, state.students[0].id, {
+    blocks: { guardian: true },
+    includeGuardianPhone: true
+  });
+  assert.equal(withPhone.guardian.phone, "(11) 90000-0001");
+  assert.equal(withPhone.guardian.phoneUpdatedAt, "2026-12-10");
 });
 
 await test("tendência compara somente bimestres vizinhos e não cria risco", () => {
@@ -392,6 +412,397 @@ await test("migração de cofre legado gera envelope com recuperação sem perde
   const byRecovery = await recoverVaultEnvelope(migrated.recoveryKey, migrated.envelope);
   assert.equal(byRecovery.state.students.length, original.students.length);
   assert.equal(byRecovery.state.events[0].fact, "Fato fictício preservado na migração");
+});
+
+
+await test("busca de tutorado e registro aceita termos, prefixo, ordem e sem acento", () => {
+  const student = {
+    name: "Teste Sync Laptop 2212",
+    className: "TESTE",
+    guardianName: "Responsável Exemplo"
+  };
+  assert.ok(studentMatchesSearch(student, "test sync"));
+  assert.ok(studentMatchesSearch(student, "sync teste"));
+  assert.ok(studentMatchesSearch(student, "responsavel exemplo"));
+  assert.ok(!studentMatchesSearch(student, "teste celular"));
+  assert.ok(eventMatchesSearch(
+    { id: "evento-busca", title: "Ônibus atrasado", fact: "Chegou depois" },
+    "atrasado onibus"
+  ));
+});
+
+await test("relatório bloqueia details legado e data inválida não vira HTML", () => {
+  const state = seedFictionalState();
+  const student = state.students[0];
+  state.events.push({
+    id: "evento-legado-compartilhavel",
+    studentId: student.id,
+    type: "conversa",
+    date: "2027-02-12",
+    title: "Registro legado",
+    fact: "",
+    report: "",
+    tutorReading: "Leitura restrita do tutor",
+    nextStep: "",
+    details: "Texto legado misto que não deve sair",
+    visibility: "compartilhavel",
+    status: "concluido",
+    createdAt: "2027-02-12T12:00:00.000Z",
+    updatedAt: "2027-02-12T12:00:00.000Z",
+    deletedAt: null
+  });
+  const report = buildManagementReport(state, student.id, {
+    blocks: { events: true },
+    eventIds: ["evento-legado-compartilhavel"]
+  });
+  assert.equal(report.events[0].details, "");
+  assert.equal(report.events[0].legacyDetailsExcluded, true);
+  assert.ok(!JSON.stringify(report).includes("Texto legado misto"));
+  assert.ok(!JSON.stringify(report).includes("Leitura restrita"));
+  assert.equal(formatDate("<img src=x onerror=alert(1)>"), "data inválida");
+});
+
+await test("Client ID do Drive é validado sem aceitar segredo ou texto livre", () => {
+  assert.ok(isValidDriveClientId("123456789012-abcDEF_123.apps.googleusercontent.com"));
+  assert.ok(!isValidDriveClientId(""));
+  assert.ok(!isValidDriveClientId("segredo"));
+  assert.ok(!isValidDriveClientId("123456789012-abc.example.com"));
+});
+
+function fakeDrive(initialFiles = [], { onList = null, failUpload = false } = {}) {
+  const drive = {
+    files: structuredClone(initialFiles),
+    uploads: 0,
+    downloads: 0,
+    lists: 0,
+    async listFiles() {
+      drive.lists += 1;
+      if (onList) await onList(drive);
+      return drive.files.map(({ envelope, ...metadata }) => structuredClone(metadata));
+    },
+    async download(file) {
+      drive.downloads += 1;
+      const found = drive.files.find((item) => item.id === file.id);
+      if (!found) throw new Error("Arquivo falso não encontrado");
+      return structuredClone(found.envelope);
+    },
+    async upload(envelope, file, metadata = {}) {
+      drive.uploads += 1;
+      if (failUpload) throw new Error("Falha simulada de upload");
+      if (file) {
+        const found = drive.files.find((item) => item.id === file.id);
+        found.envelope = structuredClone(envelope);
+        found.version = String(Number(found.version || 1) + 1);
+        found.modifiedTime = new Date().toISOString();
+        found.size = String(JSON.stringify(envelope).length);
+        found.appProperties = { app: "tutoria-pei", vaultId: metadata.vaultId, appVersion: metadata.appVersion };
+        const { envelope: ignored, ...result } = found;
+        return structuredClone(result);
+      }
+      const created = {
+        id: `arquivo-remoto-${drive.files.length + 1}`,
+        name: "tutoria-pei-cofre.json",
+        version: "1",
+        modifiedTime: new Date().toISOString(),
+        size: String(JSON.stringify(envelope).length),
+        appProperties: { app: "tutoria-pei", vaultId: metadata.vaultId, appVersion: metadata.appVersion },
+        envelope: structuredClone(envelope)
+      };
+      drive.files.push(created);
+      const { envelope: ignored, ...result } = created;
+      return structuredClone(result);
+    }
+  };
+  return drive;
+}
+
+await test("segundo aparelho entra pelo Drive sem duplicar e mantém a mesma recuperação", async () => {
+  const password = "senha-unica-123";
+  const laptopState = seedFictionalState();
+  laptopState.students.push({
+    ...structuredClone(laptopState.students[0]),
+    id: "marcador-laptop-2212",
+    name: "Teste Sync Laptop 2212",
+    className: "TESTE",
+    createdAt: "2026-12-22T18:00:00.000Z",
+    updatedAt: "2026-12-22T18:00:00.000Z",
+    deletedAt: null
+  });
+  const laptop = await createVault(password, laptopState);
+  const drive = fakeDrive();
+
+  const firstSync = await synchronizeVault({
+    mode: "sync",
+    localState: laptop.state,
+    localSession: laptop.session,
+    password,
+    drive
+  });
+  assert.equal(firstSync.action, "created");
+  assert.equal(drive.files.length, 1);
+  assert.equal(drive.files[0].appProperties.vaultId, laptop.state.vaultId);
+  assert.equal(vaultCode(firstSync.state.vaultId), vaultCode(laptop.state.vaultId));
+
+  const phoneEntry = await synchronizeVault({
+    mode: "entry",
+    password,
+    drive
+  });
+  assert.equal(phoneEntry.state.vaultId, laptop.state.vaultId);
+  assert.ok(phoneEntry.state.students.some((student) => student.name === "Teste Sync Laptop 2212"));
+  assert.equal(phoneEntry.state.students.length, laptop.state.students.length);
+  assert.equal(phoneEntry.state.events.length, laptop.state.events.length);
+  assert.equal(phoneEntry.state.attendance.length, laptop.state.attendance.length);
+  assert.equal(phoneEntry.state.grades.length, laptop.state.grades.length);
+  const recoveredAfterEntry = await recoverVaultEnvelope(laptop.recoveryKey, drive.files[0].envelope);
+  assert.equal(recoveredAfterEntry.state.vaultId, laptop.state.vaultId);
+
+  const phoneState = structuredClone(phoneEntry.state);
+  phoneState.events.push({
+    id: "marcador-volta-celular",
+    studentId: "marcador-laptop-2212",
+    type: "conversa",
+    date: "2026-12-22",
+    title: "Marcador de volta do celular",
+    fact: "Registro fictício criado no celular",
+    report: "",
+    tutorReading: "",
+    nextStep: "",
+    details: "",
+    visibility: "restrito",
+    status: "concluido",
+    dueDate: "",
+    createdAt: "2026-12-22T18:10:00.000Z",
+    updatedAt: "2026-12-22T18:10:00.000Z",
+    deletedAt: null
+  });
+  phoneState.revision += 1;
+  const phoneSync = await synchronizeVault({
+    mode: "sync",
+    localState: phoneState,
+    localSession: phoneEntry.session,
+    password,
+    pairedVaultId: laptop.state.vaultId,
+    drive
+  });
+  assert.equal(phoneSync.state.lastSyncRevision, phoneSync.state.revision);
+
+  const laptopReturn = await synchronizeVault({
+    mode: "sync",
+    localState: firstSync.state,
+    localSession: firstSync.session,
+    password,
+    pairedVaultId: laptop.state.vaultId,
+    drive
+  });
+  assert.ok(laptopReturn.state.events.some((event) => event.id === "marcador-volta-celular"));
+  assert.equal(laptopReturn.state.students.length, laptop.state.students.length);
+  assert.equal(laptopReturn.state.attendance.length, laptop.state.attendance.length);
+  assert.equal(laptopReturn.state.grades.length, laptop.state.grades.length);
+  const recoveredFinal = await recoverVaultEnvelope(laptop.recoveryKey, drive.files[0].envelope);
+  assert.equal(recoveredFinal.state.vaultId, laptop.state.vaultId);
+  assert.ok(recoveredFinal.state.events.some((event) => event.id === "marcador-volta-celular"));
+});
+
+await test("múltiplos arquivos, conta vazia pareada e senha errada param sem upload", async () => {
+  const password = "senha-unica-456";
+  const created = await createVault(password, seedFictionalState());
+  const remoteFile = {
+    id: "arquivo-1",
+    name: "tutoria-pei-cofre.json",
+    version: "1",
+    modifiedTime: "2026-12-22T18:00:00.000Z",
+    size: "100",
+    appProperties: { vaultId: created.state.vaultId },
+    envelope: created.envelope
+  };
+
+  const multiple = fakeDrive([remoteFile, { ...remoteFile, id: "arquivo-2" }]);
+  await assert.rejects(
+    () => synchronizeVault({ mode: "entry", password, drive: multiple }),
+    /mais de um arquivo/
+  );
+  assert.equal(multiple.uploads, 0);
+
+  const emptyPaired = fakeDrive();
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "sync",
+      localState: created.state,
+      localSession: created.session,
+      password,
+      pairedVaultId: created.state.vaultId,
+      drive: emptyPaired
+    }),
+    /outra conta Google/
+  );
+  assert.equal(emptyPaired.uploads, 0);
+  assert.equal(emptyPaired.files.length, 0);
+
+  const emptyEntry = fakeDrive();
+  await assert.rejects(
+    () => synchronizeVault({ mode: "entry", password, drive: emptyEntry }),
+    /Nenhum cofre foi encontrado/
+  );
+  assert.equal(emptyEntry.uploads, 0);
+
+  const wrongPassword = fakeDrive([remoteFile]);
+  await assert.rejects(
+    () => synchronizeVault({ mode: "entry", password: "senha-errada-456", drive: wrongPassword }),
+    /senha deste aparelho não abriu/
+  );
+  assert.equal(wrongPassword.uploads, 0);
+});
+
+await test("identidade diferente não mistura bases nem sobrescreve o Drive", async () => {
+  const password = "senha-identidade-123";
+  const laptop = await createVault(password, seedFictionalState());
+  const other = await createVault(password, seedFictionalState());
+  assert.notEqual(laptop.state.vaultId, other.state.vaultId);
+  assert.throws(() => mergeStates(laptop.state, other.state), /cofres diferentes/);
+  const drive = fakeDrive([{
+    id: "arquivo-laptop",
+    name: "tutoria-pei-cofre.json",
+    version: "1",
+    modifiedTime: "2026-12-22T18:00:00.000Z",
+    size: "100",
+    appProperties: { vaultId: laptop.state.vaultId },
+    envelope: laptop.envelope
+  }]);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "sync",
+      localState: other.state,
+      localSession: other.session,
+      password,
+      drive
+    }),
+    /cofres diferentes/
+  );
+  assert.equal(drive.uploads, 0);
+});
+
+await test("falha parcial de upload não altera estado nem sessão locais", async () => {
+  const password = "senha-falha-123";
+  const laptop = await createVault(password, seedFictionalState());
+  const drive = fakeDrive([{
+    id: "arquivo-falha",
+    name: "tutoria-pei-cofre.json",
+    version: "1",
+    modifiedTime: "2026-12-22T18:00:00.000Z",
+    size: "100",
+    appProperties: { vaultId: laptop.state.vaultId },
+    envelope: laptop.envelope
+  }], { failUpload: true });
+  const localState = structuredClone(laptop.state);
+  localState.events.push({
+    id: "evento-pendente",
+    studentId: localState.students[0].id,
+    type: "conversa",
+    date: "2026-12-22",
+    title: "Pendente fictício",
+    fact: "Ainda não enviado",
+    report: "",
+    tutorReading: "",
+    nextStep: "",
+    details: "",
+    visibility: "restrito",
+    status: "concluido",
+    createdAt: "2026-12-22T18:20:00.000Z",
+    updatedAt: "2026-12-22T18:20:00.000Z",
+    deletedAt: null
+  });
+  localState.revision += 1;
+  const before = structuredClone(localState);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "sync",
+      localState,
+      localSession: laptop.session,
+      password,
+      pairedVaultId: laptop.state.vaultId,
+      drive
+    }),
+    /Falha simulada/
+  );
+  assert.deepEqual(localState, before);
+  assert.equal(laptop.session.vaultId, laptop.state.vaultId);
+});
+
+await test("mudança concorrente no Drive força nova leitura e mescla sem perder registros", async () => {
+  const password = "senha-concorrencia-123";
+  const laptop = await createVault(password, seedFictionalState());
+  let mutateRemote = false;
+  let mutated = false;
+  const drive = fakeDrive([{
+    id: "arquivo-concorrente",
+    name: "tutoria-pei-cofre.json",
+    version: "1",
+    modifiedTime: "2026-12-22T18:00:00.000Z",
+    size: "100",
+    appProperties: { vaultId: laptop.state.vaultId },
+    envelope: laptop.envelope
+  }], {
+    onList: async (fake) => {
+      if (!mutateRemote || mutated) return;
+      mutated = true;
+      const remoteState = structuredClone(laptop.state);
+      remoteState.events.push({
+        id: "evento-concorrente-remoto",
+        studentId: remoteState.students[0].id,
+        type: "conversa",
+        date: "2026-12-22",
+        title: "Chegou durante a sincronização",
+        fact: "Registro fictício concorrente",
+        report: "",
+        tutorReading: "",
+        nextStep: "",
+        details: "",
+        visibility: "restrito",
+        status: "concluido",
+        createdAt: "2026-12-22T18:30:00.000Z",
+        updatedAt: "2026-12-22T18:30:00.000Z",
+        deletedAt: null
+      });
+      remoteState.revision += 1;
+      fake.files[0].envelope = await encryptStateWithSession(laptop.session, remoteState);
+      fake.files[0].version = "2";
+      fake.files[0].modifiedTime = "2026-12-22T18:31:00.000Z";
+    }
+  });
+  const localState = structuredClone(laptop.state);
+  localState.events.push({
+    id: "evento-local-concorrente",
+    studentId: localState.students[0].id,
+    type: "conversa",
+    date: "2026-12-22",
+    title: "Registro local fictício",
+    fact: "Criado antes da sincronização",
+    report: "",
+    tutorReading: "",
+    nextStep: "",
+    details: "",
+    visibility: "restrito",
+    status: "concluido",
+    createdAt: "2026-12-22T18:29:00.000Z",
+    updatedAt: "2026-12-22T18:29:00.000Z",
+    deletedAt: null
+  });
+  localState.revision += 1;
+  const result = await synchronizeVault({
+    mode: "sync",
+    localState,
+    localSession: laptop.session,
+    password,
+    pairedVaultId: laptop.state.vaultId,
+    drive,
+    onPhase: (phase) => {
+      if (phase === "conferindo-versao") mutateRemote = true;
+    }
+  });
+  assert.equal(result.attempts, 2);
+  assert.ok(result.state.events.some((event) => event.id === "evento-local-concorrente"));
+  assert.ok(result.state.events.some((event) => event.id === "evento-concorrente-remoto"));
 });
 
 console.log(`\n${passed} testes passaram.`);

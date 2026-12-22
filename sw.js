@@ -1,10 +1,10 @@
-const CACHE_NAME = "tutoria-pei-prototipo-v0.2.2";
+const CACHE_NAME = "tutoria-pei-prototipo-v0.2.3";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=0.2.2",
-  "./app.js?v=0.2.2",
-  "./core.js?v=0.2.2",
+  "./styles.css?v=0.2.3",
+  "./app.js?v=0.2.3",
+  "./core.js?v=0.2.3",
   "./manifest.webmanifest",
   "./icon.svg"
 ];
@@ -27,6 +27,20 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
+          return response;
+        })
+        .catch(() => caches.match("./index.html"))
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cached) => cached || fetch(event.request))
   );

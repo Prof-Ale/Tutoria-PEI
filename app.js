@@ -1,4 +1,5 @@
 import {
+  APP_VERSION,
   activeItems,
   buildDaySummary,
   buildManagementReport,
@@ -7,28 +8,33 @@ import {
   computeAlerts,
   createVault,
   decryptEnvelope,
-  encryptState,
   eventMatchesSearch,
   encryptStateWithSession,
   formatDate,
   gradeTrends,
+  isValidDriveClientId,
   mergeStates,
   normalizeState,
   nowIso,
   recoverVaultEnvelope,
   resolveConflict,
   seedFictionalState,
+  studentMatchesSearch,
+  synchronizeVault,
   todayIso,
   touchState,
   uid,
   unlockVaultEnvelope,
+  vaultCode,
   welcomingTemplate
-} from "./core.js?v=0.2.2";
+} from "./core.js?v=0.2.3";
 
 const VAULT_KEY = "tutoriaPeiPrototipoVaultV1";
 const DRIVE_CONFIG_KEY = "tutoriaPeiDriveClientId";
+const DRIVE_PAIRING_KEY = "tutoriaPeiDrivePairingV1";
 const DRIVE_FILE_NAME = "tutoria-pei-cofre.json";
 const AUTO_LOCK_MS = 5 * 60 * 1000;
+const AUTO_LOCK_WARNING_MS = 4 * 60 * 1000;
 
 const viewTitles = {
   painel: "Painel do tutor",
@@ -71,8 +77,11 @@ const copiedConflicts = new Set();
 let currentView = "painel";
 let selectedStudentId = null;
 let autoLockTimer = null;
+let autoLockWarningTimer = null;
 let driveAccessToken = null;
 let reportStudentId = null;
+let syncInProgress = false;
+let syncGeneration = 0;
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -110,24 +119,141 @@ function setDriveMessage(message = "") {
   $("#driveMessage").textContent = message;
 }
 
+function readDrivePairing() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(DRIVE_PAIRING_KEY) || "null");
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDrivePairing(clientId, vaultId) {
+  localStorage.setItem(DRIVE_CONFIG_KEY, clientId);
+  localStorage.setItem(DRIVE_PAIRING_KEY, JSON.stringify({
+    clientId,
+    vaultId,
+    pairedAt: nowIso(),
+    appVersion: APP_VERSION
+  }));
+  const lockInput = $("#lockDriveClientId");
+  const driveInput = $("#driveClientId");
+  if (lockInput) lockInput.value = clientId;
+  if (driveInput) driveInput.value = clientId;
+}
+
+function hasLocalVault() {
+  return Boolean(localStorage.getItem(VAULT_KEY));
+}
+
+function refreshLockScreenState() {
+  const exists = hasLocalVault();
+  const pairing = readDrivePairing();
+  const savedClientId = localStorage.getItem(DRIVE_CONFIG_KEY) || pairing?.clientId || "";
+  $("#lockDriveClientId").value = savedClientId;
+  $("#localVaultStatus").textContent = exists
+    ? "Já existe um cofre neste aparelho. Abra com a senha ou entre pelo cofre do Drive para substituir a demonstração local pelo cofre único."
+    : "Ainda não existe cofre neste aparelho. Se o cofre já foi criado no outro aparelho, entre pelo Drive. Só crie demonstração se este for o primeiro aparelho.";
+  $("#unlockButton").textContent = exists
+    ? "Abrir cofre deste aparelho"
+    : "Criar cofre de demonstração neste aparelho";
+  $("#vaultFormHelp").textContent = exists
+    ? "A senha abre somente o cofre guardado neste navegador. Para usar a mesma base do outro aparelho, use Entrar com cofre existente do Drive."
+    : "Criar demonstração gera uma chave de recuperação nova. No segundo aparelho, não crie outra: entre pelo cofre existente do Drive para manter a mesma chave.";
+}
+
+function hasPendingSync() {
+  if (!state) return false;
+  if (!state.lastSyncAt || state.lastSyncRevision === null || state.lastSyncRevision === undefined) return true;
+  return Number(state.revision || 1) !== Number(state.lastSyncRevision);
+}
+
+function syncStatusText() {
+  if (syncInProgress) return "Sincronizando com o Drive pessoal...";
+  if (!state?.lastSyncAt) return "Ainda não sincronizado com o Drive";
+  if (hasPendingSync()) return "Alterações neste aparelho ainda não enviadas";
+  return `Sincronizado em ${new Date(state.lastSyncAt).toLocaleString("pt-BR")}`;
+}
+
 function resetAutoLock() {
   if (!state) return;
   window.clearTimeout(autoLockTimer);
+  window.clearTimeout(autoLockWarningTimer);
+  $("#autoLockWarning").hidden = true;
+  autoLockWarningTimer = window.setTimeout(() => {
+    if (!state || syncInProgress) return;
+    $("#autoLockWarning").hidden = false;
+  }, AUTO_LOCK_WARNING_MS);
   autoLockTimer = window.setTimeout(() => {
-    lockVault("Cofre bloqueado por inatividade.");
+    if (syncInProgress) {
+      resetAutoLock();
+      return;
+    }
+    lockVault("Cofre bloqueado por inatividade. Diálogos e textos legíveis foram limpos da tela.");
   }, AUTO_LOCK_MS);
 }
 
+function clearSensitiveDom() {
+  $$("dialog").forEach((dialog) => {
+    if (dialog.open) dialog.close();
+  });
+  [
+    "#statsGrid",
+    "#alertsList",
+    "#nextStepsList",
+    "#studentsGrid",
+    "#attendanceList",
+    "#eventsList",
+    "#conflictsList",
+    "#detailContent",
+    "#reportPreview",
+    "#reportEventOptions",
+    "#printArea"
+  ].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.innerHTML = "";
+  });
+  ["#studentSearch", "#eventSearch", "#daySummaryText"].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.value = "";
+  });
+  ["#studentForm", "#eventForm", "#gradeForm"].forEach((selector) => {
+    const form = $(selector);
+    if (form) form.reset();
+  });
+  $("#detailTitle").textContent = "Tutorado";
+  $("#reportTitle").textContent = "Prévia seletiva do resumo";
+  $("#toast").textContent = "";
+  $("#toast").classList.remove("show");
+  setDriveMessage("");
+  const archiveMessage = $("#archiveMessage");
+  if (archiveMessage) archiveMessage.textContent = "";
+}
+
 function lockVault(message = "Cofre bloqueado.") {
+  if (syncInProgress) {
+    showToast("Aguarde a sincronização terminar antes de bloquear.");
+    return false;
+  }
+  syncGeneration += 1;
+  if (vaultSession?.rawDataKey instanceof Uint8Array) vaultSession.rawDataKey.fill(0);
+  if (pendingVaultCreation?.session?.rawDataKey instanceof Uint8Array) {
+    pendingVaultCreation.session.rawDataKey.fill(0);
+  }
   state = null;
   vaultPassword = null;
   vaultSession = null;
   pendingVaultCreation = null;
   hasChangesToday = false;
   archiveDownloaded = false;
+  selectedStudentId = null;
+  reportStudentId = null;
   copiedConflicts.clear();
   driveAccessToken = null;
   window.clearTimeout(autoLockTimer);
+  window.clearTimeout(autoLockWarningTimer);
+  clearSensitiveDom();
+  $("#autoLockWarning").hidden = true;
   $("#appShell").hidden = true;
   $("#lockScreen").hidden = false;
   $("#vaultForm").hidden = false;
@@ -139,8 +265,10 @@ function lockVault(message = "Cofre bloqueado.") {
   $("#vaultPassword").value = "";
   $("#recoveryKeyInput").value = "";
   $("#recoveryNewPassword").value = "";
+  refreshLockScreenState();
   setLockMessage(message);
   $("#vaultPassword").focus();
+  return true;
 }
 
 async function persistState({ touch = true } = {}) {
@@ -162,7 +290,7 @@ function enterApp(message) {
   $("#lockScreen").hidden = true;
   $("#appShell").hidden = false;
   $("#attendanceDate").value = todayIso();
-  $("#driveClientId").value = localStorage.getItem(DRIVE_CONFIG_KEY) || "";
+  $("#driveClientId").value = localStorage.getItem(DRIVE_CONFIG_KEY) || readDrivePairing()?.clientId || "";
   hasChangesToday = String(state.updatedAt || "").slice(0, 10) === todayIso() || hasChangesToday;
   archiveDownloaded = false;
   renderAll();
@@ -175,7 +303,7 @@ async function unlockVault(password) {
   if (!raw) {
     const fictionalState = seedFictionalState();
     const created = await createVault(password, fictionalState);
-    pendingVaultCreation = { ...created, state: fictionalState };
+    pendingVaultCreation = { ...created, state: created.state };
     $("#vaultForm").hidden = true;
     $("#recoveryForm").hidden = true;
     $("#recoveryCreatePanel").hidden = false;
@@ -334,11 +462,10 @@ function renderClassFilter() {
 }
 
 function renderStudents() {
-  const query = $("#studentSearch").value.trim().toLowerCase();
+  const query = $("#studentSearch").value.trim();
   const classFilter = $("#classFilter").value;
   const filtered = students().filter((student) => {
-    const haystack = `${student.name} ${student.className} ${student.guardianName}`.toLowerCase();
-    return (!query || haystack.includes(query)) && (!classFilter || student.className === classFilter);
+    return studentMatchesSearch(student, query) && (!classFilter || student.className === classFilter);
   });
   $("#studentsGrid").innerHTML = filtered.length ? filtered.map((student) => {
     const lastEvent = activeItems(state.events)
@@ -436,7 +563,7 @@ function eventCard(event, { compact = false } = {}) {
 
 function renderEvents() {
   const type = $("#eventTypeFilter").value;
-  const query = $("#eventSearch").value.trim().toLowerCase();
+  const query = $("#eventSearch").value.trim();
   const events = activeItems(state.events)
     .filter((event) => !type || event.type === type)
     .filter((event) => {
@@ -456,13 +583,13 @@ function renderStudentSelects() {
 
 function renderVaultInfo() {
   if (!state) return;
+  $("#vaultCode").textContent = state.vaultId ? vaultCode(state.vaultId) : "será definido na primeira sincronização";
   $("#vaultRevision").textContent = String(state.revision || 1);
+  $("#syncPendingStatus").textContent = syncStatusText();
   $("#lastBackup").textContent = state.lastBackupAt ? new Date(state.lastBackupAt).toLocaleString("pt-BR") : "ainda não feito";
   $("#lastSync").textContent = state.lastSyncAt ? new Date(state.lastSyncAt).toLocaleString("pt-BR") : "ainda não sincronizado";
   $("#conflictCount").textContent = String(state.conflicts?.length || 0);
-  $("#syncStatus").textContent = state.lastSyncAt
-    ? `Sincronizado em ${new Date(state.lastSyncAt).toLocaleString("pt-BR")}`
-    : "Cofre aberto neste aparelho";
+  $("#syncStatus").textContent = `${syncStatusText()} · Cofre ${state.vaultId ? vaultCode(state.vaultId) : "sem código ainda"}`;
   const recoveryStatus = $("#recoveryStatus");
   if (recoveryStatus) {
     recoveryStatus.textContent = vaultSession?.hasRecovery
@@ -757,7 +884,11 @@ function reportOptionsFromDialog() {
     blocks[input.dataset.reportBlock] = input.checked;
   });
   const eventIds = $$("[data-report-event]:checked").map((input) => input.dataset.reportEvent);
-  return { blocks, eventIds };
+  return {
+    blocks,
+    eventIds,
+    includeGuardianPhone: Boolean(blocks.guardian && $("#reportGuardianPhone").checked)
+  };
 }
 
 function reportHtml(report) {
@@ -765,7 +896,7 @@ function reportHtml(report) {
   const guardian = report.guardian ? `
     <h2>Responsável e contato</h2>
     <p><strong>${escapeHtml(report.guardian.name || "Não informado")}</strong>${report.guardian.relation ? ` (${escapeHtml(report.guardian.relation)})` : ""}</p>
-    <p>${escapeHtml(report.guardian.phone || "Telefone não informado")}</p>
+    ${report.guardian.phone ? `<p>${escapeHtml(report.guardian.phone)}</p>` : ""}
     <p>Canal que mais funciona: ${escapeHtml(report.guardian.preferredChannel || "não informado")}${report.guardian.phoneUpdatedAt ? ` · telefone atualizado em ${formatDate(report.guardian.phoneUpdatedAt)}` : ""}</p>
   ` : "";
   const lifeProject = report.lifeProject !== null ? `
@@ -789,7 +920,7 @@ function reportHtml(report) {
         ${event.fact ? `<p><strong>Fato observado:</strong> ${escapeHtml(event.fact)}</p>` : ""}
         ${event.report ? `<p><strong>Relato:</strong> ${escapeHtml(event.report)}</p>` : ""}
         ${event.nextStep ? `<p><strong>Próximo passo ou combinado:</strong> ${escapeHtml(event.nextStep)}</p>` : ""}
-        ${event.details ? `<p>${escapeHtml(event.details)}</p>` : ""}
+        ${event.legacyDetailsExcluded ? `<p><strong>Detalhe legado não incluído:</strong> revise e converta para fato, relato e próximo passo antes de compartilhar.</p>` : ""}
       </article>
     `).join("") : "<p>Nenhum registro compartilhável selecionado.</p>"}
   ` : "";
@@ -812,16 +943,20 @@ function openManagementSummary(studentId) {
   if (!student) return;
   reportStudentId = studentId;
   $("#reportTitle").textContent = `Prévia seletiva: ${student.name}`;
-  $$("[data-report-block]").forEach((input) => { input.checked = true; });
+  $$("[data-report-block]").forEach((input) => { input.checked = false; });
+  $("#reportGuardianPhone").checked = false;
   const shareable = activeItems(state.events)
     .filter((event) => event.studentId === student.id && event.visibility === "compartilhavel")
     .sort((a, b) => b.date.localeCompare(a.date));
-  $("#reportEventOptions").innerHTML = shareable.length ? shareable.map((event) => `
+  $("#reportEventOptions").innerHTML = shareable.length ? shareable.map((event) => {
+    const legacyOnly = !(event.fact || event.report || event.nextStep) && Boolean(event.details || event.legacyDetails);
+    return `
     <label class="check-row">
-      <input type="checkbox" data-report-event="${escapeHtml(event.id)}" checked>
-      <span><strong>${escapeHtml(event.title)}</strong><small>${formatDate(event.date)} · ${escapeHtml(eventTypeLabels[event.type] || event.type)}</small></span>
+      <input type="checkbox" data-report-event="${escapeHtml(event.id)}" ${legacyOnly ? "disabled" : ""}>
+      <span><strong>${escapeHtml(event.title)}</strong><small>${formatDate(event.date)} · ${escapeHtml(eventTypeLabels[event.type] || event.type)}${legacyOnly ? " · detalhe legado não entra, revisar antes de compartilhar" : ""}</small></span>
     </label>
-  `).join("") : `<div class="empty-state">Nenhum registro marcado como compartilhável.</div>`;
+  `;
+  }).join("") : `<div class="empty-state">Nenhum registro marcado como compartilhável.</div>`;
   renderReportPreview();
   if (!$("#reportDialog").open) $("#reportDialog").showModal();
 }
@@ -1025,6 +1160,9 @@ async function importBackup(file) {
   const text = await file.text();
   const envelope = JSON.parse(text);
   const imported = normalizeState(await decryptEnvelope(vaultPassword, envelope));
+  if (state.vaultId && imported.vaultId && state.vaultId !== imported.vaultId) {
+    throw new Error("Este backup pertence a outro cofre. A importação foi interrompida para não misturar bases.");
+  }
   const confirmed = window.confirm("Importar este backup e mesclar com o cofre atual? Registros diferentes do mesmo item serão preservados como conflito para revisão.");
   if (!confirmed) return;
   state = mergeStates(state, imported);
@@ -1038,109 +1176,266 @@ function loadGoogleIdentityScript() {
   if (window.google?.accounts?.oauth2) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const timeout = window.setTimeout(() => {
+      reject(new Error("O login do Google demorou demais para carregar. Confira a conexão e tente novamente."));
+    }, 20000);
     script.src = "https://accounts.google.com/gsi/client";
     script.async = true;
     script.defer = true;
-    script.onload = resolve;
-    script.onerror = () => reject(new Error("Não foi possível carregar o login do Google."));
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      resolve();
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      reject(new Error("Não foi possível carregar o login do Google. Confira a conexão e tente novamente."));
+    };
     document.head.appendChild(script);
   });
 }
 
-async function requestDriveToken(clientId) {
+async function requestDriveToken(clientId, { selectAccount = false } = {}) {
   await loadGoogleIdentityScript();
   return new Promise((resolve, reject) => {
     const tokenClient = window.google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: "https://www.googleapis.com/auth/drive.appdata",
       callback: (response) => {
-        if (response.error) reject(new Error(response.error_description || response.error));
-        else resolve(response.access_token);
+        if (response.error) {
+          reject(new Error("O Google não autorizou o acesso à pasta de dados do aplicativo. Confira a conta pessoal e tente novamente."));
+          return;
+        }
+        if (!response.access_token) {
+          reject(new Error("O Google não devolveu autorização válida. Tente novamente e escolha sua conta pessoal."));
+          return;
+        }
+        if (response.scope && !response.scope.includes("drive.appdata")) {
+          reject(new Error("A permissão da pasta de dados do aplicativo não foi concedida. Nada foi sincronizado."));
+          return;
+        }
+        resolve(response.access_token);
       },
-      error_callback: (error) => reject(new Error(error?.message || "Login do Google cancelado."))
+      error_callback: () => reject(new Error("Login do Google cancelado ou bloqueado. Nada foi sincronizado."))
     });
-    tokenClient.requestAccessToken({ prompt: "consent" });
+    tokenClient.requestAccessToken({ prompt: selectAccount ? "select_account" : "" });
   });
+}
+
+function driveHttpError(status) {
+  if (status === 401) return new Error("A autorização do Google expirou. Sincronize novamente e escolha sua conta pessoal.");
+  if (status === 403) return new Error("O Google recusou o acesso à pasta de dados do aplicativo. Confira a conta pessoal, o Client ID e a permissão concedida.");
+  if (status === 404) return new Error("O arquivo do cofre não foi encontrado no Drive autorizado. Nada foi sobrescrito.");
+  if (status === 429) return new Error("O Google pediu para aguardar antes de novas tentativas. Espere alguns minutos e sincronize novamente.");
+  if (status >= 500) return new Error("O Google Drive está indisponível agora. Suas alterações continuam neste aparelho e pendentes de envio.");
+  return new Error(`O Google Drive recusou a operação com código ${status}. Nada foi confirmado como sincronizado.`);
 }
 
 async function driveFetch(path, options = {}) {
-  const response = await fetch(`https://www.googleapis.com${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${driveAccessToken}`,
-      ...(options.headers || {})
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch(`https://www.googleapis.com${path}`, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${driveAccessToken}`,
+        ...(options.headers || {})
+      }
+    });
+    if (!response.ok) throw driveHttpError(response.status);
+    return response;
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error("A comunicação com o Google Drive demorou demais. Suas alterações continuam neste aparelho e pendentes de envio.");
     }
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Google Drive respondeu ${response.status}: ${text.slice(0, 220)}`);
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
   }
-  return response;
 }
 
-async function findDriveVaultFile() {
-  const query = encodeURIComponent(`name='${DRIVE_FILE_NAME}' and trashed=false`);
-  const response = await driveFetch(`/drive/v3/files?spaces=appDataFolder&q=${query}&fields=files(id,name,modifiedTime,size)`);
-  const data = await response.json();
-  return data.files?.[0] || null;
+function createDriveAdapter() {
+  return {
+    async listFiles() {
+      const query = encodeURIComponent(`name='${DRIVE_FILE_NAME}' and trashed=false`);
+      const fields = encodeURIComponent("files(id,name,modifiedTime,size,version,appProperties)");
+      const response = await driveFetch(`/drive/v3/files?spaces=appDataFolder&q=${query}&fields=${fields}&pageSize=10`);
+      const data = await response.json();
+      return Array.isArray(data.files) ? data.files : [];
+    },
+    async download(file) {
+      const response = await driveFetch(`/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`);
+      return response.json();
+    },
+    async upload(envelope, file, metadata = {}) {
+      const driveMetadata = {
+        name: DRIVE_FILE_NAME,
+        appProperties: {
+          app: "tutoria-pei",
+          vaultId: metadata.vaultId || envelope.vaultId || "",
+          appVersion: metadata.appVersion || APP_VERSION
+        },
+        ...(file ? {} : { parents: ["appDataFolder"] })
+      };
+      const boundary = `tutoria-pei-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const body = [
+        `--${boundary}`,
+        "Content-Type: application/json; charset=UTF-8",
+        "",
+        JSON.stringify(driveMetadata),
+        `--${boundary}`,
+        "Content-Type: application/json",
+        "",
+        JSON.stringify(envelope),
+        `--${boundary}--`
+      ].join("\r\n");
+      const path = file
+        ? `/upload/drive/v3/files/${encodeURIComponent(file.id)}?uploadType=multipart&fields=id,name,modifiedTime,size,version,appProperties`
+        : "/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size,version,appProperties";
+      const response = await driveFetch(path, {
+        method: file ? "PATCH" : "POST",
+        headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+        body
+      });
+      return response.json().catch(() => null);
+    }
+  };
 }
 
-async function downloadDriveVault(fileId) {
-  const response = await driveFetch(`/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`);
-  return response.json();
+function setSyncBusy(busy) {
+  syncInProgress = busy;
+  const syncButton = $("#syncDriveButton");
+  if (syncButton) {
+    syncButton.disabled = busy;
+    syncButton.setAttribute("aria-busy", busy ? "true" : "false");
+    syncButton.textContent = busy ? "Sincronizando..." : "Sincronizar agora";
+  }
+  const entryButton = $("#enterDriveVaultButton");
+  if (entryButton) {
+    entryButton.disabled = busy;
+    entryButton.setAttribute("aria-busy", busy ? "true" : "false");
+    entryButton.textContent = busy ? "Entrando pelo Drive..." : "Entrar com cofre existente do Drive";
+  }
+  const saveButton = $("#saveDriveConfigButton");
+  if (saveButton) saveButton.disabled = busy;
+  if (state) renderVaultInfo();
 }
 
-async function uploadDriveVault(envelope, fileId = null) {
-  const metadata = fileId ? { name: DRIVE_FILE_NAME } : { name: DRIVE_FILE_NAME, parents: ["appDataFolder"] };
-  const boundary = `tutoria-pei-${Date.now()}`;
-  const body = [
-    `--${boundary}`,
-    "Content-Type: application/json; charset=UTF-8",
-    "",
-    JSON.stringify(metadata),
-    `--${boundary}`,
-    "Content-Type: application/json",
-    "",
-    JSON.stringify(envelope),
-    `--${boundary}--`
-  ].join("\r\n");
-  const path = fileId
-    ? `/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=multipart`
-    : "/upload/drive/v3/files?uploadType=multipart";
-  await driveFetch(path, {
-    method: fileId ? "PATCH" : "POST",
-    headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-    body
-  });
+function syncPhaseMessage(phase) {
+  const messages = {
+    listando: "Conferindo se existe um único cofre no Drive pessoal...",
+    baixando: "Baixando o cofre cifrado do Drive...",
+    mesclando: "Mesclando registros sem apagar versões divergentes...",
+    "conferindo-versao": "Conferindo se o Drive mudou durante a sincronização...",
+    enviando: "Enviando somente o cofre cifrado...",
+    conferindo: "Conferindo o arquivo único no Drive..."
+  };
+  return messages[phase] || "Sincronizando o cofre cifrado...";
+}
+
+async function runDriveVaultOperation({ mode, clientId, password }) {
+  if (syncInProgress) throw new Error("Já existe uma sincronização em andamento. Aguarde terminar.");
+  if (!isValidDriveClientId(clientId)) {
+    throw new Error("Client ID inválido. Cole o identificador terminado em apps.googleusercontent.com, sem enviar segredo nenhum.");
+  }
+  const generation = syncGeneration;
+  const pairing = readDrivePairing();
+  const pairedVaultId = pairing?.clientId === clientId ? pairing.vaultId || null : null;
+  setSyncBusy(true);
+  try {
+    driveAccessToken = await requestDriveToken(clientId, {
+      selectAccount: mode === "entry" || !pairedVaultId
+    });
+    const result = await synchronizeVault({
+      mode,
+      localState: mode === "sync" ? state : null,
+      localSession: mode === "sync" ? vaultSession : null,
+      password,
+      pairedVaultId,
+      drive: createDriveAdapter(),
+      onPhase: (phase) => {
+        const message = syncPhaseMessage(phase);
+        if (mode === "entry") setLockMessage(message);
+        else setDriveMessage(message);
+      }
+    });
+    if (generation !== syncGeneration) {
+      throw new Error("A operação foi interrompida pelo bloqueio do cofre. Abra novamente e confira a sincronização.");
+    }
+    try {
+      localStorage.setItem(VAULT_KEY, JSON.stringify(result.envelope));
+    } catch {
+      throw new Error("O Drive foi conferido, mas este navegador não conseguiu guardar o cofre local. Libere espaço, abra a ferramenta e sincronize novamente antes de editar.");
+    }
+    state = result.state;
+    vaultSession = result.session;
+    vaultPassword = password;
+    saveDrivePairing(clientId, result.state.vaultId);
+    hasChangesToday = true;
+    archiveDownloaded = false;
+    return result;
+  } finally {
+    driveAccessToken = null;
+    setSyncBusy(false);
+    if (state) resetAutoLock();
+  }
+}
+
+async function enterDriveVault() {
+  const password = $("#vaultPassword").value;
+  const clientId = $("#lockDriveClientId").value.trim();
+  if (!password || password.length < 8) {
+    setLockMessage("Digite a mesma senha do cofre criada no primeiro aparelho.");
+    $("#vaultPassword").focus();
+    return;
+  }
+  if (!isValidDriveClientId(clientId)) {
+    setLockMessage("Client ID inválido. Cole o mesmo identificador usado no primeiro aparelho.");
+    $("#lockDriveClientId").focus();
+    return;
+  }
+  if (hasLocalVault()) {
+    const confirmed = window.confirm(
+      "Entrar pelo cofre do Drive substituirá o cofre de demonstração guardado neste navegador. Isso não apaga o arquivo do Drive. Se este aparelho tiver alterações fictícias ainda não sincronizadas, elas serão descartadas. Continuar?"
+    );
+    if (!confirmed) return;
+  }
+  setLockMessage("Abrindo o Google para escolher sua conta pessoal...");
+  try {
+    const result = await runDriveVaultOperation({ mode: "entry", clientId, password });
+    $("#vaultPassword").value = "";
+    enterApp(`Cofre do Drive aberto neste aparelho. Código ${vaultCode(result.state.vaultId)}.`);
+    setDriveMessage(`Entrada concluída pelo cofre existente. Código ${vaultCode(result.state.vaultId)}. Nenhuma demonstração nova foi criada.`);
+  } catch (error) {
+    console.error(error);
+    setLockMessage(error.message || "Não foi possível entrar pelo cofre do Drive.");
+  }
 }
 
 async function syncWithDrive() {
-  const clientId = $("#driveClientId").value.trim();
-  if (!clientId) {
-    setDriveMessage("Informe o Client ID OAuth da sua conta pessoal para ligar a sincronização automática. Enquanto isso, use o backup cifrado exportado.");
+  if (!state || !vaultSession || !vaultPassword) {
+    setDriveMessage("Abra o cofre antes de sincronizar.");
     return;
   }
-  localStorage.setItem(DRIVE_CONFIG_KEY, clientId);
+  const clientId = $("#driveClientId").value.trim();
+  if (!isValidDriveClientId(clientId)) {
+    setDriveMessage("Client ID inválido. Cole o identificador terminado em apps.googleusercontent.com. A configuração anterior não foi apagada.");
+    $("#driveClientId").focus();
+    return;
+  }
   setDriveMessage("Abrindo login do Google e sincronizando o cofre cifrado...");
   try {
-    driveAccessToken = await requestDriveToken(clientId);
-    const remoteFile = await findDriveVaultFile();
-    if (remoteFile) {
-      const remoteEnvelope = await downloadDriveVault(remoteFile.id);
-      const remoteState = normalizeState(await decryptEnvelope(vaultPassword, remoteEnvelope));
-      state = mergeStates(state, remoteState);
-    }
-    const envelope = await encryptStateWithSession(vaultSession, state);
-    await uploadDriveVault(envelope, remoteFile?.id || null);
-    state.lastSyncAt = nowIso();
-    state.lastBackupAt = state.lastSyncAt;
-    await persistState({ touch: false });
+    const result = await runDriveVaultOperation({ mode: "sync", clientId, password: vaultPassword });
     renderAll();
-    setDriveMessage("Sincronização concluída. O Drive recebeu somente o cofre cifrado.");
-    showToast("Drive pessoal sincronizado.");
+    const summary = result.summary;
+    setDriveMessage(
+      `Sincronização concluída e conferida. Cofre ${vaultCode(result.state.vaultId)}: ${summary.students} tutorados, ${summary.events} registros e ${summary.conflicts} conflitos preservados.`
+    );
+    showToast("Drive pessoal sincronizado e conferido.");
   } catch (error) {
     console.error(error);
-    setDriveMessage(error.message || "Não foi possível sincronizar com o Drive.");
+    renderAll();
+    setDriveMessage(error.message || "Não foi possível sincronizar com o Drive. Suas alterações continuam neste aparelho.");
   }
 }
 
@@ -1160,6 +1455,7 @@ function bindEvents() {
     }
   });
 
+  $("#enterDriveVaultButton").addEventListener("click", enterDriveVault);
   $("#showRecoveryButton").addEventListener("click", () => {
     $("#vaultForm").hidden = true;
     $("#recoveryCreatePanel").hidden = true;
@@ -1193,6 +1489,10 @@ function bindEvents() {
     }
   });
   $$(".nav-button").forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
+  $("#continueUnlockedButton").addEventListener("click", () => {
+    resetAutoLock();
+    showToast("Cofre continuará aberto por mais 5 minutos de uso.");
+  });
   $("#endDayButton").addEventListener("click", endDay);
   $("#lockButton").addEventListener("click", () => lockVault());
   $("#copyDaySummaryButton").addEventListener("click", async () => {
@@ -1235,15 +1535,23 @@ function bindEvents() {
     }
   });
   $("#saveDriveConfigButton").addEventListener("click", () => {
-    localStorage.setItem(DRIVE_CONFIG_KEY, $("#driveClientId").value.trim());
+    const clientId = $("#driveClientId").value.trim();
+    if (!isValidDriveClientId(clientId)) {
+      setDriveMessage("Client ID inválido. A configuração anterior foi mantida.");
+      $("#driveClientId").focus();
+      return;
+    }
+    localStorage.setItem(DRIVE_CONFIG_KEY, clientId);
+    $("#lockDriveClientId").value = clientId;
     setDriveMessage("Configuração salva neste aparelho. O Client ID não é senha e não abre o cofre.");
   });
   $("#syncDriveButton").addEventListener("click", syncWithDrive);
   $("#resetDemoButton").addEventListener("click", () => {
-    const confirmed = window.confirm("Apagar o cofre fictício deste navegador? Isso não apaga backup exportado nem arquivo no Drive.");
+    const confirmed = window.confirm("Apagar o cofre fictício deste navegador e o pareamento local? Isso não apaga backup exportado nem arquivo no Drive.");
     if (!confirmed) return;
     localStorage.removeItem(VAULT_KEY);
-    lockVault("Cofre de demonstração apagado. Crie uma nova senha para recomeçar.");
+    localStorage.removeItem(DRIVE_PAIRING_KEY);
+    lockVault("Cofre de demonstração apagado neste navegador. Entre pelo Drive ou crie uma nova demonstração.");
   });
 
   document.addEventListener("click", async (event) => {
@@ -1296,8 +1604,9 @@ function bindEvents() {
 }
 
 bindEvents();
+refreshLockScreenState();
 
-if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.__TUTORIA_PEI_SINGLE_FILE__) {
   navigator.serviceWorker.register("./sw.js").catch((error) => {
     console.warn("Tutoria PEI: service worker não registrado. O uso online e local continua disponível, sem instalação offline.", error);
   });

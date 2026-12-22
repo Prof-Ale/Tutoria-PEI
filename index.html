@@ -8,7 +8,7 @@
   <title>Tutoria PEI: protótipo</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=0.2.2">
+  <link rel="stylesheet" href="styles.css?v=0.2.3">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -25,10 +25,17 @@
       </div>
 
       <form id="vaultForm" class="vault-form">
+        <p id="localVaultStatus" class="field-help">Verificando se já existe um cofre neste aparelho.</p>
         <label for="vaultPassword">Senha do cofre</label>
-        <input id="vaultPassword" name="password" type="password" autocomplete="current-password" minlength="8" required placeholder="Crie ou digite a senha do cofre">
-        <p class="field-help">Na primeira abertura, a senha cria o cofre de demonstração e gera uma chave de recuperação para anotar fora do celular e do laptop.</p>
-        <button id="unlockButton" class="button primary large" type="submit">Abrir ou criar cofre de demonstração</button>
+        <input id="vaultPassword" name="password" type="password" autocomplete="current-password" minlength="8" required placeholder="Digite a senha do cofre">
+        <p id="vaultFormHelp" class="field-help">Se este for o primeiro aparelho, a senha cria a demonstração e gera uma chave de recuperação. Se o cofre já existe no Drive, entre pelo cofre existente e não crie outro.</p>
+        <button id="unlockButton" class="button primary large" type="submit">Abrir cofre deste aparelho</button>
+        <div class="drive-entry-box">
+          <label for="lockDriveClientId">Client ID OAuth do Drive pessoal</label>
+          <input id="lockDriveClientId" type="text" placeholder="000000000000-exemplo.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+          <p class="field-help">Para o segundo aparelho: use a mesma senha, a mesma conta Google pessoal e o mesmo Client ID do primeiro aparelho. A ferramenta baixa o cofre existente, sem criar demonstração nova e sem gerar outra chave.</p>
+          <button id="enterDriveVaultButton" class="button secondary large" type="button">Entrar com cofre existente do Drive</button>
+        </div>
         <button id="showRecoveryButton" class="button ghost large" type="button">Esqueci a senha, usar chave de recuperação</button>
         <p id="lockMessage" class="form-message" role="status" aria-live="polite"></p>
       </form>
@@ -68,7 +75,7 @@
         <div class="brand-mark small" aria-hidden="true">TP</div>
         <div>
           <strong>Tutoria PEI</strong>
-          <span>Protótipo fictício</span>
+          <span>Protótipo fictício v0.2.3</span>
         </div>
       </div>
 
@@ -102,6 +109,14 @@
       <div class="demo-banner" role="note">
         Dados fictícios para homologação. A base real de 2027 começará limpa, em cofre novo.
       </div>
+
+      <section id="autoLockWarning" class="auto-lock-warning" role="alert" hidden>
+        <div>
+          <strong>O cofre vai bloquear em 1 minuto.</strong>
+          <span>Salve a edição aberta ou continue usando a ferramenta. Ao bloquear, diálogos e textos legíveis serão limpos da tela.</span>
+        </div>
+        <button id="continueUnlockedButton" class="button secondary" type="button">Continuar aberto</button>
+      </section>
 
       <section id="view-painel" class="view active" aria-labelledby="viewTitle">
         <div id="statsGrid" class="stats-grid"></div>
@@ -202,11 +217,15 @@
             <h3>Cofre cifrado</h3>
             <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
             <dl class="definition-list">
+              <div><dt>Versão da ferramenta</dt><dd>v0.2.3</dd></div>
+              <div><dt>Código do cofre</dt><dd id="vaultCode">-</dd></div>
               <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
+              <div><dt>Estado de envio</dt><dd id="syncPendingStatus">-</dd></div>
               <div><dt>Último backup</dt><dd id="lastBackup">-</dd></div>
               <div><dt>Última sincronização</dt><dd id="lastSync">-</dd></div>
               <div><dt>Conflitos preservados</dt><dd id="conflictCount">0</dd></div>
             </dl>
+            <p class="field-help">O código do cofre deve ser o mesmo no celular e no laptop. Ele identifica o cofre, mas não abre os dados e não substitui senha ou chave de recuperação.</p>
             <div class="button-row">
               <button id="exportBackupButton" class="button primary" type="button">Exportar backup cifrado</button>
               <label class="button secondary file-button">
@@ -219,17 +238,17 @@
 
           <section class="panel">
             <h3>Google Drive pessoal</h3>
-            <p>A sincronização automática usa a pasta oculta de dados do aplicativo no seu Drive pessoal. Ela exige um Client ID OAuth criado por você no Google Cloud e a ferramenta publicada em um endereço web autorizado.</p>
+            <p>A sincronização usa a pasta oculta de dados do aplicativo no seu Drive pessoal. Existe um único cofre: o segundo aparelho entra pelo cofre existente e adota a mesma chave de recuperação.</p>
             <label>
               <span>Client ID OAuth</span>
-              <input id="driveClientId" type="text" placeholder="000000000000-exemplo.apps.googleusercontent.com" autocomplete="off">
+              <input id="driveClientId" type="text" placeholder="000000000000-exemplo.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
             </label>
             <div class="button-row">
               <button id="saveDriveConfigButton" class="button secondary" type="button">Salvar configuração</button>
-              <button id="syncDriveButton" class="button primary" type="button">Sincronizar agora</button>
+              <button id="syncDriveButton" class="button primary" type="button" aria-busy="false">Sincronizar agora</button>
             </div>
             <p id="driveMessage" class="form-message" role="status" aria-live="polite"></p>
-            <p class="field-help">Nenhuma conta da SEDUC é usada. A permissão pedida é somente a pasta de dados deste aplicativo, não o Drive inteiro.</p>
+            <p class="field-help">Use somente sua conta Google pessoal. A permissão pedida é a pasta de dados deste aplicativo, não o Drive inteiro. Se aparecer mais de um arquivo de cofre, conta errada ou identidade diferente, a sincronização para sem sobrescrever.</p>
           </section>
 
           <section class="panel archive-panel">
@@ -427,11 +446,12 @@
     <div class="report-layout">
       <section class="report-options" aria-label="Blocos do resumo">
         <h4>Blocos</h4>
-        <label class="check-row"><input type="checkbox" data-report-block="guardian" checked> Responsável e canal de contato</label>
-        <label class="check-row"><input type="checkbox" data-report-block="lifeProject" checked> Projeto de Vida</label>
-        <label class="check-row"><input type="checkbox" data-report-block="protagonism" checked> Protagonismo Juvenil</label>
-        <label class="check-row"><input type="checkbox" data-report-block="grades" checked> Notas, faltas e tendência</label>
-        <label class="check-row"><input type="checkbox" data-report-block="events" checked> Registros compartilháveis selecionados</label>
+        <label class="check-row"><input type="checkbox" data-report-block="guardian"> Responsável e canal de contato, sem telefone</label>
+        <label class="check-row"><input type="checkbox" id="reportGuardianPhone"> Incluir telefone do responsável neste resumo</label>
+        <label class="check-row"><input type="checkbox" data-report-block="lifeProject"> Projeto de Vida</label>
+        <label class="check-row"><input type="checkbox" data-report-block="protagonism"> Protagonismo Juvenil</label>
+        <label class="check-row"><input type="checkbox" data-report-block="grades"> Notas, faltas e tendência</label>
+        <label class="check-row"><input type="checkbox" data-report-block="events"> Registros compartilháveis selecionados</label>
         <h4>Registros compartilháveis</h4>
         <div id="reportEventOptions" class="report-event-options"></div>
       </section>
@@ -465,6 +485,6 @@
   <section id="printArea" class="print-area" aria-hidden="true"></section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="app.js?v=0.2.2"></script>
+  <script type="module" src="app.js?v=0.2.3"></script>
 </body>
 </html>

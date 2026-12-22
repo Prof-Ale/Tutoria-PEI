@@ -1,3 +1,4 @@
+export const APP_VERSION = "0.2.3";
 export const VAULT_FORMAT = "tutoria-pei-vault";
 export const VAULT_VERSION = 2;
 export const PBKDF2_ITERATIONS = 310000;
@@ -19,6 +20,24 @@ export function nowIso() {
 export function todayIso(date = new Date()) {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 10);
+}
+
+export function vaultCode(vaultId = "") {
+  const compact = String(vaultId || "").replace(/[^0-9a-z]/gi, "").toUpperCase();
+  if (!compact) return "sem código";
+  return `${compact.slice(0, 4)}-${compact.slice(4, 8).padEnd(4, "0")}`;
+}
+
+export function isValidDriveClientId(value = "") {
+  return /^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(String(value).trim());
+}
+
+export class VaultSyncError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "VaultSyncError";
+    this.code = code;
+  }
 }
 
 function bytesToBase64(bytes) {
@@ -148,14 +167,17 @@ async function decryptWithDataKey(rawDataKey, envelope) {
   return normalizeState(JSON.parse(decoder.decode(plaintext)));
 }
 
-export async function createVault(password, state) {
+export async function createVault(password, inputState) {
   assertPassword(password);
+  const state = normalizeState(inputState);
+  if (!state.vaultId) state.vaultId = uid("cofre");
   const recoveryKey = await generateRecoveryKey();
   const rawDataKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
   const passwordSalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const recoverySalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const session = {
     kind: "v2",
+    vaultId: state.vaultId,
     password,
     rawDataKey,
     passwordSalt: bytesToBase64(passwordSalt),
@@ -165,11 +187,16 @@ export async function createVault(password, state) {
     hasRecovery: true
   };
   const envelope = await encryptStateWithSession(session, state);
-  return { envelope, recoveryKey, session };
+  return { envelope, recoveryKey, session, state };
 }
 
 export async function encryptStateWithSession(session, state, { newPassword = null } = {}) {
   if (!session) throw new Error("Cofre bloqueado.");
+  if (session.vaultId && state.vaultId && session.vaultId !== state.vaultId) {
+    throw new VaultSyncError("vault-identity-mismatch", "A identidade do cofre não confere. Nenhum dado foi enviado.");
+  }
+  if (!state.vaultId && session.vaultId) state.vaultId = session.vaultId;
+  if (!session.vaultId && state.vaultId) session.vaultId = state.vaultId;
   if (session.kind === "legacy") {
     const password = newPassword || session.password;
     assertPassword(password);
@@ -186,6 +213,7 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
     return {
       format: VAULT_FORMAT,
       version: 1,
+      vaultId: state.vaultId || session.vaultId || null,
       kdf: { name: "PBKDF2", hash: "SHA-256", iterations: PBKDF2_ITERATIONS, salt: session.salt },
       cipher: { name: "AES-GCM", iv: bytesToBase64(iv) },
       ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
@@ -204,6 +232,7 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
   return {
     format: VAULT_FORMAT,
     version: VAULT_VERSION,
+    vaultId: state.vaultId || session.vaultId || null,
     kdf: {
       name: "PBKDF2",
       hash: "SHA-256",
@@ -241,6 +270,7 @@ export async function unlockVaultEnvelope(password, envelope) {
         state,
         session: {
           kind: "v2",
+          vaultId: envelope.vaultId || state.vaultId || null,
           password,
           rawDataKey,
           passwordSalt: envelope.kdf.salt,
@@ -258,9 +288,16 @@ export async function unlockVaultEnvelope(password, envelope) {
       key,
       base64ToBytes(envelope.ciphertext)
     );
+    const state = normalizeState(JSON.parse(decoder.decode(plaintext)));
     return {
-      state: normalizeState(JSON.parse(decoder.decode(plaintext))),
-      session: { kind: "legacy", password, salt: envelope.kdf.salt, hasRecovery: false }
+      state,
+      session: {
+        kind: "legacy",
+        vaultId: envelope.vaultId || state.vaultId || null,
+        password,
+        salt: envelope.kdf.salt,
+        hasRecovery: false
+      }
     };
   } catch {
     throw new Error("Senha incorreta ou cofre danificado.");
@@ -285,6 +322,7 @@ export async function recoverVaultEnvelope(recoveryKeyInput, envelope) {
       state,
       session: {
         kind: "v2",
+        vaultId: envelope.vaultId || state.vaultId || null,
         password: null,
         rawDataKey,
         passwordSalt: envelope.kdf.salt,
@@ -319,12 +357,14 @@ export function emptyState(deviceId = uid("aparelho")) {
   const now = nowIso();
   return {
     schema: 2,
+    vaultId: uid("cofre"),
     createdAt: now,
     updatedAt: now,
     revision: 1,
     deviceId,
     lastBackupAt: null,
     lastSyncAt: null,
+    lastSyncRevision: null,
     students: [],
     events: [],
     attendance: [],
@@ -392,6 +432,10 @@ export function normalizeState(input = {}) {
   const base = emptyState(input.deviceId || uid("aparelho"));
   const state = { ...base, ...structuredClone(input || {}) };
   state.schema = Math.max(2, Number(state.schema) || 1);
+  state.vaultId = typeof state.vaultId === "string" && state.vaultId ? state.vaultId : null;
+  state.lastSyncRevision = Number.isFinite(Number(state.lastSyncRevision)) && state.lastSyncRevision !== null
+    ? Number(state.lastSyncRevision)
+    : null;
   state.students = Array.isArray(state.students) ? state.students : [];
   state.events = Array.isArray(state.events) ? state.events : [];
   state.attendance = Array.isArray(state.attendance) ? state.attendance : [];
@@ -403,11 +447,26 @@ export function normalizeState(input = {}) {
   return state;
 }
 
-function foldSearchText(value = "") {
+export function foldSearchText(value = "") {
   return String(value)
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase("pt-BR");
+}
+
+export function searchMatchesText(text, query) {
+  const tokens = foldSearchText(query).split(/[^0-9a-z]+/).filter(Boolean);
+  if (!tokens.length) return true;
+  const folded = foldSearchText(text);
+  const words = folded.split(/[^0-9a-z]+/).filter(Boolean);
+  return tokens.every((token) => words.some((word) => word.startsWith(token)) || folded.includes(token));
+}
+
+export function studentMatchesSearch(student = {}, query = "") {
+  return searchMatchesText(
+    [student.name, student.className, student.guardianName].filter(Boolean).join(" "),
+    query
+  );
 }
 
 export function eventSearchText(event = {}, studentName = "", conflicts = []) {
@@ -438,9 +497,7 @@ export function eventSearchText(event = {}, studentName = "", conflicts = []) {
 }
 
 export function eventMatchesSearch(event, query, studentName = "", conflicts = []) {
-  const foldedQuery = foldSearchText(query).trim();
-  if (!foldedQuery) return true;
-  return foldSearchText(eventSearchText(event, studentName, conflicts)).includes(foldedQuery);
+  return searchMatchesText(eventSearchText(event, studentName, conflicts), query);
 }
 
 function daysAgo(days) {
@@ -818,11 +875,11 @@ export function buildManagementReport(state, studentId, options = {}) {
   const student = activeItems(normalized.students).find((item) => item.id === studentId);
   if (!student) return null;
   const blocks = {
-    guardian: true,
-    lifeProject: true,
-    protagonism: true,
-    grades: true,
-    events: true,
+    guardian: false,
+    lifeProject: false,
+    protagonism: false,
+    grades: false,
+    events: false,
     ...(options.blocks || {})
   };
   const selectedIds = Array.isArray(options.eventIds) ? new Set(options.eventIds) : null;
@@ -839,7 +896,10 @@ export function buildManagementReport(state, studentId, options = {}) {
         fact: event.fact || "",
         report: event.report || "",
         nextStep: event.nextStep || "",
-        details: event.fact || event.report || event.nextStep ? "" : event.details || ""
+        details: "",
+        legacyDetailsExcluded: Boolean(
+          !(event.fact || event.report || event.nextStep) && (event.details || event.legacyDetails)
+        )
       }))
     : [];
   return {
@@ -848,9 +908,9 @@ export function buildManagementReport(state, studentId, options = {}) {
     guardian: blocks.guardian ? {
       name: student.guardianName || "",
       relation: student.guardianRelation || "",
-      phone: student.guardianPhone || "",
+      phone: options.includeGuardianPhone ? student.guardianPhone || "" : "",
       preferredChannel: student.guardianPreferredChannel || "",
-      phoneUpdatedAt: student.guardianPhoneUpdatedAt || ""
+      phoneUpdatedAt: options.includeGuardianPhone ? student.guardianPhoneUpdatedAt || "" : ""
     } : null,
     lifeProject: blocks.lifeProject ? student.lifeProject || "" : null,
     protagonism: blocks.protagonism ? student.protagonism || "" : null,
@@ -946,17 +1006,25 @@ function mergeCollection(localItems = [], remoteItems = [], collection, conflict
 export function mergeStates(localInput, remoteInput) {
   const local = normalizeState(localInput);
   const remote = normalizeState(remoteInput);
+  if (local.vaultId && remote.vaultId && local.vaultId !== remote.vaultId) {
+    throw new VaultSyncError(
+      "vault-identity-mismatch",
+      "Os aparelhos estão com cofres diferentes. A mesclagem foi interrompida para não misturar bases."
+    );
+  }
   const conflicts = [...new Map(
     [...(local.conflicts || []), ...(remote.conflicts || [])].map((conflict) => [conflict.id, structuredClone(conflict)])
   ).values()];
   const merged = {
     ...structuredClone(local),
     schema: Math.max(2, local.schema || 1, remote.schema || 1),
+    vaultId: remote.vaultId || local.vaultId || null,
     createdAt: [local.createdAt, remote.createdAt].filter(Boolean).sort()[0] || nowIso(),
     updatedAt: nowIso(),
     revision: Math.max(local.revision || 1, remote.revision || 1) + 1,
     lastBackupAt: [local.lastBackupAt, remote.lastBackupAt].filter(Boolean).sort().at(-1) || null,
-    lastSyncAt: nowIso(),
+    lastSyncAt: [local.lastSyncAt, remote.lastSyncAt].filter(Boolean).sort().at(-1) || null,
+    lastSyncRevision: null,
     students: mergeCollection(local.students, remote.students, "students", conflicts),
     events: mergeCollection(local.events, remote.events, "events", conflicts),
     attendance: mergeCollection(local.attendance, remote.attendance, "attendance", conflicts),
@@ -966,6 +1034,230 @@ export function mergeStates(localInput, remoteInput) {
   return normalizeState(merged);
 }
 
+
+function cloneVaultSession(session) {
+  return session ? structuredClone(session) : null;
+}
+
+function remoteFileVersion(file) {
+  return [file?.id || "", file?.version || "", file?.modifiedTime || "", file?.size || ""].join("|");
+}
+
+function syncSummary(state) {
+  return {
+    students: activeItems(state.students).length,
+    events: activeItems(state.events).length,
+    attendance: activeItems(state.attendance).length,
+    grades: activeItems(state.grades).length,
+    conflicts: (state.conflicts || []).length
+  };
+}
+
+export async function synchronizeVault({
+  mode = "sync",
+  localState = null,
+  localSession = null,
+  password,
+  pairedVaultId = null,
+  drive,
+  maxAttempts = 3,
+  onPhase = null
+} = {}) {
+  if (!drive?.listFiles || !drive?.download || !drive?.upload) {
+    throw new VaultSyncError("drive-adapter-missing", "A sincronização não foi configurada corretamente.");
+  }
+  if (!password) throw new VaultSyncError("password-missing", "Abra o cofre antes de sincronizar.");
+  if (mode === "sync" && (!localState || !localSession)) {
+    throw new VaultSyncError("vault-locked", "Abra o cofre antes de sincronizar.");
+  }
+
+  const phase = (name) => {
+    if (typeof onPhase === "function") onPhase(name);
+  };
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    phase("listando");
+    const files = await drive.listFiles();
+    if (!Array.isArray(files)) {
+      throw new VaultSyncError("drive-list-invalid", "O Drive devolveu uma lista inválida. Nada foi enviado.");
+    }
+    if (files.length > 1) {
+      throw new VaultSyncError(
+        "multiple-remote-vaults",
+        "Foram encontrados mais de um arquivo de cofre no Drive. A sincronização parou para não escolher o arquivo errado."
+      );
+    }
+
+    if (files.length === 0) {
+      if (mode === "entry") {
+        throw new VaultSyncError(
+          "remote-vault-not-found",
+          "Nenhum cofre foi encontrado nesta conta do Drive. Confira se escolheu sua conta pessoal e o mesmo Client ID do primeiro aparelho. Nada foi criado."
+        );
+      }
+      if (pairedVaultId) {
+        throw new VaultSyncError(
+          "paired-namespace-empty",
+          "Este aparelho já estava pareado, mas o Drive autorizado apareceu vazio. Provavelmente foi escolhida outra conta Google ou outro Client ID. Nada foi criado."
+        );
+      }
+      const candidate = normalizeState(localState);
+      if (!candidate.vaultId) candidate.vaultId = uid("cofre");
+      const candidateSession = cloneVaultSession(localSession);
+      candidateSession.vaultId = candidate.vaultId;
+      const syncedAt = nowIso();
+      candidate.lastSyncAt = syncedAt;
+      candidate.lastSyncRevision = candidate.revision;
+      candidate.lastBackupAt = syncedAt;
+      const envelope = await encryptStateWithSession(candidateSession, candidate);
+      phase("enviando");
+      const remoteFile = await drive.upload(envelope, null, {
+        vaultId: candidate.vaultId,
+        appVersion: APP_VERSION
+      });
+      phase("conferindo");
+      const after = await drive.listFiles();
+      if (after.length !== 1) {
+        throw new VaultSyncError(
+          "remote-verification-failed",
+          "O envio terminou, mas a conferência encontrou uma quantidade inesperada de arquivos no Drive. Não sincronize de novo antes de revisar."
+        );
+      }
+      return {
+        state: candidate,
+        session: candidateSession,
+        envelope,
+        remoteFile: remoteFile || after[0],
+        action: "created",
+        attempts: attempt,
+        summary: syncSummary(candidate)
+      };
+    }
+
+    const remoteFile = files[0];
+    const versionBefore = remoteFileVersion(remoteFile);
+    phase("baixando");
+    const remoteEnvelope = await drive.download(remoteFile);
+    if (!remoteEnvelope || remoteEnvelope.format !== VAULT_FORMAT) {
+      throw new VaultSyncError("remote-envelope-invalid", "O arquivo encontrado no Drive não é um cofre válido. Nada foi enviado.");
+    }
+
+    let unlocked;
+    try {
+      unlocked = await unlockVaultEnvelope(password, remoteEnvelope);
+    } catch {
+      throw new VaultSyncError(
+        "remote-password-mismatch",
+        "A senha deste aparelho não abriu o cofre do Drive. Confira a senha do primeiro aparelho. Nada foi enviado."
+      );
+    }
+
+    const explicitRemoteVaultId = remoteEnvelope.vaultId || unlocked.state.vaultId || remoteFile.appProperties?.vaultId || null;
+    if (pairedVaultId && explicitRemoteVaultId && pairedVaultId !== explicitRemoteVaultId) {
+      throw new VaultSyncError(
+        "paired-namespace-mismatch",
+        "O cofre encontrado no Drive não é o cofre pareado com este aparelho. Confira a conta Google pessoal e o Client ID. Nada foi enviado."
+      );
+    }
+    if (mode === "sync" && localState?.vaultId && explicitRemoteVaultId && localState.vaultId !== explicitRemoteVaultId) {
+      throw new VaultSyncError(
+        "vault-identity-mismatch",
+        "Este aparelho e o Drive estão com cofres diferentes. A sincronização parou para não misturar bases."
+      );
+    }
+    if (mode === "sync" && remoteEnvelope.version < 2 && localSession?.kind === "v2") {
+      throw new VaultSyncError(
+        "legacy-remote-downgrade",
+        "A cópia do Drive é antiga e sem chave de recuperação. A sincronização parou para não rebaixar o cofre deste aparelho."
+      );
+    }
+
+    const remoteVaultId = explicitRemoteVaultId || pairedVaultId || localState?.vaultId || uid("cofre");
+    const remoteState = normalizeState(unlocked.state);
+    remoteState.vaultId = remoteVaultId;
+    const candidateSession = cloneVaultSession(unlocked.session);
+    candidateSession.vaultId = remoteVaultId;
+
+    phase("mesclando");
+    const candidate = mode === "entry"
+      ? remoteState
+      : mergeStates(localState, remoteState);
+    candidate.vaultId = remoteVaultId;
+    const syncedAt = nowIso();
+    candidate.lastSyncAt = syncedAt;
+    candidate.lastSyncRevision = candidate.revision;
+    candidate.lastBackupAt = syncedAt;
+    const envelope = await encryptStateWithSession(candidateSession, candidate);
+
+    const needsUpload = mode === "sync"
+      || !remoteEnvelope.vaultId
+      || remoteFile.appProperties?.vaultId !== remoteVaultId;
+
+    if (!needsUpload) {
+      return {
+        state: candidate,
+        session: candidateSession,
+        envelope,
+        remoteFile,
+        action: "entered",
+        attempts: attempt,
+        summary: syncSummary(candidate)
+      };
+    }
+
+    phase("conferindo-versao");
+    const latest = await drive.listFiles();
+    if (latest.length > 1) {
+      throw new VaultSyncError(
+        "multiple-remote-vaults",
+        "Apareceu mais de um arquivo de cofre no Drive durante a sincronização. Nada foi sobrescrito."
+      );
+    }
+    if (latest.length !== 1 || remoteFileVersion(latest[0]) !== versionBefore) {
+      if (attempt < maxAttempts) continue;
+      throw new VaultSyncError(
+        "concurrent-remote-change",
+        "O cofre do Drive mudou durante a sincronização. Tente novamente para mesclar a versão mais recente."
+      );
+    }
+
+    phase("enviando");
+    const uploadedFile = await drive.upload(envelope, remoteFile, {
+      vaultId: remoteVaultId,
+      appVersion: APP_VERSION
+    });
+
+    phase("conferindo");
+    const after = await drive.listFiles();
+    if (after.length !== 1 || after[0].id !== remoteFile.id) {
+      throw new VaultSyncError(
+        "remote-verification-failed",
+        "O envio terminou, mas a conferência do Drive não confirmou um único arquivo de cofre. Revise antes de sincronizar de novo."
+      );
+    }
+    if (after[0].appProperties?.vaultId && after[0].appProperties.vaultId !== remoteVaultId) {
+      throw new VaultSyncError(
+        "remote-verification-failed",
+        "O arquivo conferido no Drive não tem a identidade esperada do cofre. Revise antes de sincronizar de novo."
+      );
+    }
+
+    return {
+      state: candidate,
+      session: candidateSession,
+      envelope,
+      remoteFile: uploadedFile || after[0],
+      action: mode === "entry" ? "entered" : "synchronized",
+      attempts: attempt,
+      summary: syncSummary(candidate)
+    };
+  }
+
+  throw new VaultSyncError(
+    "concurrent-remote-change",
+    "O cofre do Drive mudou várias vezes durante a sincronização. Tente novamente em alguns instantes."
+  );
+}
 
 export function welcomingTemplate(type) {
   if (!["contato-responsavel", "busca-ativa"].includes(type)) return null;
@@ -1004,17 +1296,21 @@ export function buildDaySummary(state, referenceDate = new Date()) {
 
 export function cleanedCycleState(state) {
   const clean = emptyState(state.deviceId || uid("aparelho"));
+  clean.vaultId = state.vaultId || clean.vaultId;
   clean.createdAt = state.createdAt || clean.createdAt;
   clean.revision = (state.revision || 1) + 1;
   clean.lastBackupAt = nowIso();
   clean.lastSyncAt = null;
+  clean.lastSyncRevision = null;
   return clean;
 }
 
 export function formatDate(value) {
   if (!value) return "sem data";
-  const date = new Date(`${value.slice(0, 10)}T12:00:00`);
-  if (Number.isNaN(date.getTime())) return value;
+  const text = String(value).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return "data inválida";
+  const date = new Date(`${text}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return "data inválida";
   return date.toLocaleDateString("pt-BR");
 }
 
