@@ -8,7 +8,7 @@
   <title>Tutoria PEI: protótipo</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=0.2.3">
+  <link rel="stylesheet" href="styles.css?v=0.2.4">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -75,7 +75,7 @@
         <div class="brand-mark small" aria-hidden="true">TP</div>
         <div>
           <strong>Tutoria PEI</strong>
-          <span>Protótipo fictício v0.2.3</span>
+          <span>Protótipo fictício v0.2.4</span>
         </div>
       </div>
 
@@ -84,6 +84,7 @@
         <button class="nav-button" type="button" data-view="tutorados">Tutorados</button>
         <button class="nav-button" type="button" data-view="presenca">Presença</button>
         <button class="nav-button" type="button" data-view="registros">Registros</button>
+        <button class="nav-button" type="button" data-view="documentos">Documentos</button>
         <button class="nav-button" type="button" data-view="cofre">Cofre e Drive</button>
       </nav>
 
@@ -211,13 +212,137 @@
         </section>
       </section>
 
+      <section id="view-documentos" class="view" aria-label="Documentos de acompanhamento">
+        <div class="document-layout">
+          <section class="panel document-controls">
+            <div class="panel-header">
+              <div>
+                <h3>Gerar documento acumulativo</h3>
+                <p>Cada geração inclui os dados permitidos até agora, recebe uma nova versão e mostra o que mudou desde a geração anterior do mesmo recorte.</p>
+              </div>
+            </div>
+            <div class="form-grid">
+              <label class="full">Modelo do documento
+                <select id="docModel">
+                  <option value="acompanhamento">Acompanhamento acumulativo</option>
+                  <option value="fiap">FIAP, Ficha de Avaliação Individual do Aluno</option>
+                </select>
+              </label>
+              <label>Escopo
+                <select id="docScope">
+                  <option value="todos">Todos os tutorados</option>
+                  <option value="individual">Individual</option>
+                </select>
+              </label>
+              <label>Tutorado
+                <select id="docStudent"></select>
+              </label>
+              <label>Formato
+                <select id="docFormat">
+                  <option value="pdf">PDF para imprimir ou salvar</option>
+                  <option value="xlsx">Planilha XLSX</option>
+                </select>
+              </label>
+              <label>Destinatário
+                <select id="docRecipient">
+                  <option value="gestao">Gestão, versão filtrada</option>
+                  <option value="tutor">Tutor, versão de trabalho</option>
+                </select>
+              </label>
+              <label class="full">Notas até
+                <select id="docThroughTerm">
+                  <option value="1">1º bimestre</option>
+                  <option value="2">2º bimestre</option>
+                  <option value="3">3º bimestre</option>
+                  <option value="4">4º bimestre</option>
+                  <option value="5" selected>Ano completo, com 5º conceito</option>
+                </select>
+              </label>
+            </div>
+            <h4>Blocos do documento</h4>
+            <div class="document-blocks">
+              <label class="check-row"><input type="checkbox" data-doc-block="guardian"> Responsável e canal de contato</label>
+              <label class="check-row"><input type="checkbox" id="docGuardianPhone"> Incluir telefone do responsável, opt-in separado</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="fiap" checked> FIAP por tutorado</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="fe1" checked> FE 1, ficha individual</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="acompanhamento" checked> Acompanhamento e ações em aberto</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="attendance" checked> Frequência na tutoria</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="grades" checked> Notas dos bimestres e 5º conceito</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="events" checked> Registros permitidos</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="collective" checked> FE 2, tutoria coletiva</label>
+            </div>
+            <p class="field-help">Para a gestão, endereço, registros restritos, observações do tutor, leitura do tutor e details legado nunca entram. Telefone só entra com o opt-in acima. Para o tutor, os blocos selecionados podem incluir informações completas, inclusive restritas.</p>
+            <div class="button-row">
+              <button id="generateDocumentButton" class="button primary" type="button">Gerar documento</button>
+            </div>
+            <p id="docMessage" class="form-message" role="status" aria-live="polite"></p>
+          </section>
+          <section class="panel document-preview-panel">
+            <h3>Prévia da próxima versão</h3>
+            <div id="docPreview" class="document-preview"></div>
+            <h3>Histórico de gerações</h3>
+            <div id="docHistory" class="document-history"></div>
+          </section>
+        </div>
+
+        <div class="document-layout fiap-layout">
+          <section class="panel document-controls" aria-labelledby="fiapConfigTitle">
+            <div class="panel-header">
+              <div>
+                <h3 id="fiapConfigTitle">Configuração da FIAP</h3>
+                <p>Nome da escola, tutor e disciplinas ficam guardados dentro do cofre cifrado. Para 2027, troque Escola a definir quando a atribuição estiver confirmada.</p>
+              </div>
+            </div>
+            <div class="form-grid">
+              <label class="full">Nome da escola<input id="fiapSchoolName" autocomplete="off"></label>
+              <label class="full">Nome do tutor<input id="fiapTutorName" autocomplete="off"></label>
+              <label class="full">Disciplinas do Ensino Fundamental, uma por linha<textarea id="fiapSubjectsEF" rows="8"></textarea></label>
+              <label class="full">Disciplinas do Ensino Médio, uma por linha<textarea id="fiapSubjectsEM" rows="8"></textarea></label>
+            </div>
+            <div class="button-row">
+              <button id="saveFiapConfigButton" class="button primary" type="button">Salvar configuração da FIAP</button>
+            </div>
+            <p id="fiapConfigMessage" class="form-message" role="status" aria-live="polite"></p>
+          </section>
+
+          <section class="panel document-controls" aria-labelledby="fiapEditorTitle">
+            <div class="panel-header">
+              <div>
+                <h3 id="fiapEditorTitle">Editar FIAP do tutorado</h3>
+                <p>Marque causas e providências por bimestre. As notas vêm dos lançamentos de Nota e frequência.</p>
+              </div>
+            </div>
+            <div class="form-grid">
+              <label class="full">Tutorado<select id="fiapStudent"></select></label>
+              <label>Etapa
+                <select id="fiapStage">
+                  <option value="EF">Ensino Fundamental</option>
+                  <option value="EM">Ensino Médio</option>
+                </select>
+              </label>
+              <label>Número<input id="fiapNumber" inputmode="numeric" autocomplete="off"></label>
+              <label class="full">Conceito final<input id="fiapFinalConcept" autocomplete="off"></label>
+              <label class="full">Observações da FIAP<textarea id="fiapObservations" rows="3"></textarea></label>
+            </div>
+            <h4>Causas prováveis, itens 1 a 16</h4>
+            <div id="fiapCausesEditor" class="fiap-marks-editor"></div>
+            <h4>Providências, itens A a M</h4>
+            <div id="fiapProvidencesEditor" class="fiap-marks-editor"></div>
+            <div class="button-row">
+              <button id="saveFiapButton" class="button primary" type="button">Salvar FIAP no cofre</button>
+            </div>
+            <p id="fiapMessage" class="form-message" role="status" aria-live="polite"></p>
+          </section>
+        </div>
+      </section>
+
       <section id="view-cofre" class="view" aria-label="Cofre e Drive">
         <div class="vault-grid">
           <section class="panel">
             <h3>Cofre cifrado</h3>
             <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
             <dl class="definition-list">
-              <div><dt>Versão da ferramenta</dt><dd>v0.2.3</dd></div>
+              <div><dt>Versão da ferramenta</dt><dd>v0.2.4</dd></div>
               <div><dt>Código do cofre</dt><dd id="vaultCode">-</dd></div>
               <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
               <div><dt>Estado de envio</dt><dd id="syncPendingStatus">-</dd></div>
@@ -300,6 +425,13 @@
       <div class="form-grid">
         <label>Nome<input id="studentName" required></label>
         <label>Ano e turma<input id="studentClass" required placeholder="7º ano B"></label>
+        <label>Etapa da FIAP
+          <select id="studentFiapStage">
+            <option value="EF">Ensino Fundamental</option>
+            <option value="EM">Ensino Médio</option>
+          </select>
+        </label>
+        <label>Número na FIAP<input id="studentFiapNumber" inputmode="numeric"></label>
         <label>Data de nascimento<input id="studentBirthDate" type="date"></label>
         <label>Responsável<input id="guardianName"></label>
         <label>Vínculo<input id="guardianRelation" placeholder="Mãe, pai, responsável legal"></label>
@@ -409,9 +541,10 @@
         <label>Componente<input id="gradeSubject" required placeholder="Matemática"></label>
         <label>Bimestre
           <select id="gradeTerm">
-            <option>1º bimestre</option><option>2º bimestre</option><option>3º bimestre</option><option>4º bimestre</option>
+            <option>1º bimestre</option><option>2º bimestre</option><option>3º bimestre</option><option>4º bimestre</option><option>5º conceito</option>
           </select>
         </label>
+        <p class="field-help full">O 5º conceito é o fechamento final do componente. Ele não entra na tendência entre bimestres vizinhos.</p>
         <label>Nota<input id="gradeScore" type="number" min="0" max="10" step="0.1" required></label>
         <label>Faltas no componente<input id="gradeAbsences" type="number" min="0" step="1" value="0"></label>
         <label class="full">Observação<textarea id="gradeNote" rows="3"></textarea></label>
@@ -485,6 +618,6 @@
   <section id="printArea" class="print-area" aria-hidden="true"></section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="app.js?v=0.2.3"></script>
+  <script type="module" src="app.js?v=0.2.4"></script>
 </body>
 </html>

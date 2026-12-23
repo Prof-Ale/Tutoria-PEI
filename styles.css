@@ -794,3 +794,221 @@ input, select, textarea { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .nav-button { padding-inline: 0.1rem; font-size: 0.78rem; }
 }
+
+/* v0.2.4: documentos acumulativos, PDF e planilha */
+.document-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 1rem;
+  align-items: start;
+}
+.document-controls, .document-preview-panel { min-width: 0; max-width: 100%; }
+.document-blocks { display: grid; gap: 0.45rem; margin: 0.75rem 0 1rem; }
+.document-preview { display: grid; gap: 0.85rem; min-width: 0; }
+.document-version-card {
+  display: grid;
+  gap: 0.15rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.document-version-card span { color: var(--muted); font-weight: 800; }
+.document-version-card strong { font-size: 2rem; line-height: 1; }
+.document-version-card small { color: var(--muted); }
+.document-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.55rem; }
+.document-counts span {
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.document-counts strong { color: var(--ink); font-size: 1.15rem; }
+.document-warning {
+  padding: 0.85rem;
+  border: 1px solid #efd08a;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: #66470b;
+  line-height: 1.55;
+}
+.document-history { display: grid; gap: 0.6rem; }
+.document-history-item {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  min-width: 0;
+}
+.document-history-item span, .document-history-item small { color: var(--muted); overflow-wrap: anywhere; }
+.document-print { color: #111; }
+.document-cover { padding-bottom: 1rem; border-bottom: 2px solid #173f35; }
+.document-eyebrow { text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; color: #38665a; }
+.document-definition { display: grid; gap: 0.45rem; }
+.document-definition div { display: grid; grid-template-columns: minmax(150px, 0.35fr) minmax(0, 1fr); gap: 0.8rem; }
+.document-definition dt { font-weight: 800; }
+.document-definition dd { margin: 0; overflow-wrap: anywhere; }
+.document-student, .document-summary, .document-collective { break-before: page; padding-top: 0.5rem; }
+.document-student:first-of-type { break-before: auto; }
+.document-event { break-inside: avoid; padding: 0.75rem 0; border-bottom: 1px solid #ddd; }
+.document-meta { color: #555; }
+.document-table-wrap { overflow-x: auto; max-width: 100%; }
+.document-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.document-table th, .document-table td { border: 1px solid #ccc; padding: 0.45rem; text-align: left; vertical-align: top; }
+.document-table thead th { background: #eef4f1; }
+.document-footer { margin-top: 2rem; padding-top: 0.75rem; border-top: 1px solid #ccc; color: #555; font-size: 0.85rem; }
+@media (max-width: 980px) {
+  .document-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .main-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .nav-button { font-size: 0.72rem; }
+  .document-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .document-definition div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+}
+@media print {
+  @page { margin: 14mm; }
+  .print-area { padding: 0; }
+  .document-student, .document-summary, .document-collective { break-before: page; }
+  .document-cover { break-after: avoid; }
+  .document-event, .document-table tr { break-inside: avoid; }
+  .document-table-wrap { overflow: visible; }
+}
+.document-controls .form-grid { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 640px) {
+  .nav-button { font-size: 0.68rem; padding-inline: 0.05rem; }
+}
+
+/* FIAP: edição acessível e impressão A4 paisagem */
+.fiap-layout { margin-top: 1rem; }
+.fiap-marks-editor { display: grid; gap: 0.45rem; margin: 0.65rem 0 1rem; min-width: 0; }
+.fiap-mark-row {
+  border: 1px solid var(--border, #d8e2dc);
+  border-radius: 14px;
+  padding: 0.65rem 0.75rem;
+  min-width: 0;
+}
+.fiap-mark-row legend { padding: 0 0.25rem; font-weight: 650; line-height: 1.35; }
+.fiap-term-checks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.45rem; }
+.fiap-term-checks label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  border: 1px solid var(--border, #d8e2dc);
+  border-radius: 999px;
+  background: #f7faf8;
+  font-weight: 750;
+}
+.fiap-term-checks input { width: auto; }
+.fiap-print { color: #111; }
+.fiap-page {
+  page: fiap-landscape;
+  break-after: page;
+  break-inside: avoid;
+  width: 100%;
+  min-height: 188mm;
+  padding: 4mm;
+  background: white;
+  color: #111;
+  font-family: Arial, Helvetica, sans-serif;
+}
+.fiap-page:last-child { break-after: auto; }
+.fiap-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 4mm;
+  background: #12365f;
+  color: white;
+  padding: 3mm 4mm;
+}
+.fiap-header h1 { font-size: 15pt; line-height: 1.15; margin: 1mm 0 0; }
+.fiap-school { margin: 0; font-size: 11pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; }
+.fiap-stage {
+  display: flex;
+  align-items: center;
+  background: #dcecf8;
+  color: #12365f;
+  border-radius: 2mm;
+  padding: 2mm 4mm;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.fiap-identification {
+  display: grid;
+  grid-template-columns: 2fr 1.2fr 0.7fr 1.3fr;
+  gap: 3mm;
+  background: #eef3f7;
+  border: 0.35mm solid #9db7ca;
+  border-top: 0;
+  padding: 2.2mm 3mm;
+  font-size: 9pt;
+}
+.fiap-halves { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 4mm; margin-top: 3mm; }
+.fiap-table { width: 100%; border-collapse: collapse; font-size: 7.4pt; line-height: 1.16; }
+.fiap-table th, .fiap-table td { border: 0.25mm solid #8fa9bb; padding: 1.05mm 1.2mm; vertical-align: middle; }
+.fiap-table thead th { background: #dcecf8; color: #12365f; text-align: center; }
+.fiap-table tbody th { text-align: left; font-weight: 600; background: #f7f9fb; }
+.fiap-table td { text-align: center; font-weight: 800; min-width: 11mm; }
+.fiap-grades tbody th { font-weight: 700; }
+.fiap-final-column { background: #fff3b8 !important; }
+.fiap-final-concept, .fiap-observations {
+  border: 0.35mm solid #9db7ca;
+  padding: 2mm;
+  margin-top: 2.5mm;
+  min-height: 10mm;
+  font-size: 8.5pt;
+}
+.fiap-final-concept { background: #fff8cf; }
+.fiap-observations { min-height: 17mm; }
+.fiap-signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; margin-top: 11mm; font-size: 8pt; text-align: center; }
+.fiap-signatures span { border-top: 0.35mm solid #333; padding-top: 1.5mm; }
+.fiap-right { display: grid; gap: 3mm; align-content: start; }
+.fiap-marks tbody th { font-size: 7.15pt; }
+.fiap-marks td { min-width: 9mm; font-size: 9pt; }
+.fiap-footer { margin-top: 2.5mm; color: #555; font-size: 7pt; text-align: right; }
+@media (max-width: 640px) {
+  .fiap-term-checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fiap-mark-row { padding: 0.6rem; }
+}
+@page fiap-landscape {
+  size: A4 landscape;
+  margin: 7mm;
+}
+@media print {
+  .fiap-page {
+    width: auto;
+    min-height: auto;
+    padding: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .fiap-header, .fiap-stage, .fiap-identification, .fiap-table thead th, .fiap-final-column, .fiap-final-concept {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+@media print {
+  .skip-link { display: none !important; }
+  .fiap-header { padding: 2mm 3mm; }
+  .fiap-header h1 { font-size: 12.5pt; margin-top: 0.5mm; }
+  .fiap-school { font-size: 9.5pt; }
+  .fiap-stage { padding: 1.5mm 3mm; }
+  .fiap-identification { padding: 1.5mm 2.5mm; font-size: 8pt; }
+  .fiap-halves { gap: 3mm; margin-top: 2mm; }
+  .fiap-table { font-size: 6.65pt; line-height: 1.08; }
+  .fiap-table th, .fiap-table td { padding: 0.62mm 0.9mm; }
+  .fiap-marks tbody th { font-size: 6.45pt; }
+  .fiap-marks td { font-size: 8pt; }
+  .fiap-right { gap: 2mm; }
+  .fiap-final-concept, .fiap-observations { padding: 1.4mm; margin-top: 1.8mm; min-height: 7mm; font-size: 7.8pt; }
+  .fiap-observations { min-height: 11mm; }
+  .fiap-signatures { margin-top: 7mm; }
+  .fiap-footer { margin-top: 1.5mm; }
+}

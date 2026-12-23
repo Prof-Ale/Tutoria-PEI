@@ -1,4 +1,112 @@
-export const APP_VERSION = "0.2.3";
+export const APP_VERSION = "0.2.4";
+
+export const FIAP_SUBJECTS_EF = [
+  "Arte", "Ciências", "Educação Financeira", "Educação Física", "Eletivas",
+  "Esporte Música e Arte", "Geografia", "História", "Inglês", "Língua Portuguesa",
+  "Matemática", "Orientação de Estudos LP", "Orientação de Estudos Mat",
+  "Práticas Experimentais", "Projeto de Vida", "Redação e Leitura", "Robótica", "Tecnologia"
+];
+
+export const FIAP_SUBJECTS_EM = [
+  "Arte", "Biologia", "Educação Financeira", "Educação Física", "Eletivas",
+  "Esporte Música e Arte", "Filosofia", "Física", "Geografia", "História", "Inglês",
+  "Língua Portuguesa", "Matemática", "Orientação de Estudos LP", "Orientação de Estudos Mat",
+  "Práticas Experimentais", "Projeto de Vida", "Química", "Redação e Leitura", "Robótica", "Sociologia"
+];
+
+export const FIAP_CAUSES = [
+  "Dificuldade em expressar-se oralmente ou por escrito de forma clara.",
+  "Dificuldade em leitura e interpretação de textos.",
+  "Dificuldade em compreender, desenvolver e interpretar operações matemáticas e raciocínio lógico.",
+  "Dificuldade na construção de conceitos.",
+  "Dificuldade no relacionamento de ideias.",
+  "Dificuldade em desenvolver habilidades de resumir e sintetizar, selecionando informações.",
+  "Dificuldade em leitura, interpretação e construção de dados em tabelas e gráficos.",
+  "Dificuldade em se expressar e se comunicar utilizando diferentes linguagens.",
+  "Dificuldade em cooperar e participar de projetos interdisciplinares/coletivos.",
+  "Não realiza as atividades propostas.",
+  "Falta em dias de avaliações e não busca fazer em outros momentos.",
+  "Não cumpre normas internas ou combinados.",
+  "Falta de concentração e atenção.",
+  "Não realiza as atividades das plataformas em sua totalidade.",
+  "Frequência insuficiente.",
+  "Dificuldade em desenvolver habilidades socioemocionais."
+];
+
+export const FIAP_PROVIDENCES = [
+  "Criar hábito de estudos em casa e realizar as tarefas.",
+  "Regularidade na frequência.",
+  "Compensação de ausências.",
+  "Efetiva participação durante as aulas.",
+  "Nivelamento, recuperação de habilidades anteriores.",
+  "Orientação de estudos individualizada.",
+  "Metodologia adaptada.",
+  "Criar hábito de leitura.",
+  "Respeitar as normas de convivência.",
+  "Convocação dos responsáveis para reunião individualizada.",
+  "Busca ativa.",
+  "Colocar todas as atividades das plataformas em dia.",
+  "Encaminhamento ao Conselho Tutelar."
+];
+
+export function defaultDocumentConfig() {
+  return {
+    schoolName: "Escola a definir",
+    tutorName: "Prof. Alê",
+    subjectsEF: [...FIAP_SUBJECTS_EF],
+    subjectsEM: [...FIAP_SUBJECTS_EM],
+    updatedAt: ""
+  };
+}
+
+function normalizeSubjectList(value, fallback) {
+  const list = Array.isArray(value)
+    ? value.map((item) => String(item || "").trim()).filter(Boolean)
+    : String(value || "").split(/\n|;/).map((item) => item.trim()).filter(Boolean);
+  const unique = [...new Map(list.map((item) => [item.toLocaleLowerCase("pt-BR"), item])).values()];
+  return unique.length ? unique : [...fallback];
+}
+
+export function normalizeDocumentConfig(config = {}) {
+  const defaults = defaultDocumentConfig();
+  const source = config && typeof config === "object" ? config : {};
+  return {
+    schoolName: String(source.schoolName || defaults.schoolName).trim() || defaults.schoolName,
+    tutorName: String(source.tutorName || defaults.tutorName).trim() || defaults.tutorName,
+    subjectsEF: normalizeSubjectList(source.subjectsEF, defaults.subjectsEF),
+    subjectsEM: normalizeSubjectList(source.subjectsEM, defaults.subjectsEM),
+    updatedAt: String(source.updatedAt || "")
+  };
+}
+
+function normalizeFiapMarks(value, validKeys) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const normalized = {};
+  for (const key of validKeys) {
+    const raw = source[key] ?? source[String(key)] ?? [];
+    const terms = [...new Set((Array.isArray(raw) ? raw : [raw])
+      .map((term) => Number(term))
+      .filter((term) => [1, 2, 3, 4].includes(term)))].sort((a, b) => a - b);
+    if (terms.length) normalized[String(key)] = terms;
+  }
+  return normalized;
+}
+
+export function normalizeStudentFiap(fiap = {}, student = {}) {
+  const source = fiap && typeof fiap === "object" ? fiap : {};
+  const inferredStage = /EM|médio|serie|série/i.test(String(student.className || "")) ? "EM" : "EF";
+  return {
+    stage: source.stage === "EM" || source.stage === "EF" ? source.stage : inferredStage,
+    number: String(source.number ?? student.number ?? "").trim(),
+    finalConcept: String(source.finalConcept || "").trim(),
+    observations: String(source.observations || "").trim(),
+    causes: normalizeFiapMarks(source.causes, FIAP_CAUSES.map((_, index) => index + 1)),
+    providences: normalizeFiapMarks(
+      source.providences,
+      FIAP_PROVIDENCES.map((_, index) => String.fromCharCode(65 + index))
+    )
+  };
+}
 export const VAULT_FORMAT = "tutoria-pei-vault";
 export const VAULT_VERSION = 2;
 export const PBKDF2_ITERATIONS = 310000;
@@ -356,7 +464,7 @@ export async function decryptEnvelope(password, envelope) {
 export function emptyState(deviceId = uid("aparelho")) {
   const now = nowIso();
   return {
-    schema: 2,
+    schema: 4,
     vaultId: uid("cofre"),
     createdAt: now,
     updatedAt: now,
@@ -369,7 +477,9 @@ export function emptyState(deviceId = uid("aparelho")) {
     events: [],
     attendance: [],
     grades: [],
-    conflicts: []
+    conflicts: [],
+    exportHistory: [],
+    documentConfig: defaultDocumentConfig()
   };
 }
 
@@ -387,11 +497,13 @@ export function composeEventDetails(event = {}) {
 }
 
 function normalizeStudent(student = {}) {
-  return {
+  const normalized = {
     guardianPreferredChannel: "",
     guardianPhoneUpdatedAt: "",
     ...student
   };
+  normalized.fiap = normalizeStudentFiap(student.fiap, normalized);
+  return normalized;
 }
 
 export function normalizeEvent(event = {}) {
@@ -431,7 +543,7 @@ function normalizeConflict(conflict = {}) {
 export function normalizeState(input = {}) {
   const base = emptyState(input.deviceId || uid("aparelho"));
   const state = { ...base, ...structuredClone(input || {}) };
-  state.schema = Math.max(2, Number(state.schema) || 1);
+  state.schema = Math.max(4, Number(state.schema) || 1);
   state.vaultId = typeof state.vaultId === "string" && state.vaultId ? state.vaultId : null;
   state.lastSyncRevision = Number.isFinite(Number(state.lastSyncRevision)) && state.lastSyncRevision !== null
     ? Number(state.lastSyncRevision)
@@ -441,6 +553,10 @@ export function normalizeState(input = {}) {
   state.attendance = Array.isArray(state.attendance) ? state.attendance : [];
   state.grades = Array.isArray(state.grades) ? state.grades : [];
   state.conflicts = Array.isArray(state.conflicts) ? state.conflicts : [];
+  state.exportHistory = Array.isArray(state.exportHistory)
+    ? state.exportHistory.map(normalizeExportGeneration)
+    : [];
+  state.documentConfig = normalizeDocumentConfig(state.documentConfig);
   state.students = state.students.map(normalizeStudent);
   state.events = state.events.map(normalizeEvent);
   state.conflicts = state.conflicts.map(normalizeConflict);
@@ -614,6 +730,30 @@ export function seedFictionalState() {
     }
   ];
 
+  students[0].fiap = {
+    stage: "EF", number: "12", finalConcept: "Avanço consistente no fechamento fictício.",
+    observations: "Observação fictícia da FIAP: manter rotina de leitura e checklist de materiais.",
+    causes: { "2": [1, 2], "15": [2] },
+    providences: { H: [1, 2], B: [2], K: [2] }
+  };
+  students[1].fiap = {
+    stage: "EF", number: "18", finalConcept: "Em recomposição em Matemática, com avanço parcial fictício.",
+    observations: "Observação fictícia da FIAP: acompanhar blocos curtos de estudo e plataformas.",
+    causes: { "3": [1, 2], "10": [2], "14": [2] },
+    providences: { A: [1, 2], E: [2], F: [2], L: [2] }
+  };
+  students[2].fiap = {
+    stage: "EM", number: "7", finalConcept: "Desempenho consistente no fechamento fictício.",
+    observations: "Observação fictícia da FIAP: manter calendário visível de avaliações.",
+    causes: { "16": [1] },
+    providences: { D: [1, 2], F: [1] }
+  };
+  students[3].fiap = {
+    stage: "EF", number: "21", finalConcept: "Adaptação positiva no fechamento fictício.",
+    observations: "Observação fictícia da FIAP: seguir com agenda visual e dupla de apoio.",
+    causes: { "13": [1] },
+    providences: { A: [1], D: [1, 2] }
+  };
   state.students = students;
   state.attendance = [
     { id: uid("presenca"), studentId: students[0].id, date: daysAgo(14), status: "presente", note: "Participou da tutoria coletiva.", createdAt: now, updatedAt: now, deletedAt: null },
@@ -636,6 +776,10 @@ export function seedFictionalState() {
     { id: uid("nota"), studentId: students[3].id, subject: "Ciências", term: "1º bimestre", score: 7.0, absences: 2, note: "Adaptação ao ciclo.", createdAt: now, updatedAt: now, deletedAt: null },
     { id: uid("nota"), studentId: students[3].id, subject: "Ciências", term: "2º bimestre", score: 7.8, absences: 1, note: "Participação maior nas atividades.", createdAt: now, updatedAt: now, deletedAt: null }
   ];
+  state.grades.push(
+    { id: uid("nota"), studentId: students[0].id, subject: "Matemática", term: "5º conceito", score: 7.8, absences: 9, note: "Conceito final fictício para homologar o documento de acompanhamento.", createdAt: now, updatedAt: now, deletedAt: null },
+    { id: uid("nota"), studentId: students[1].id, subject: "Matemática", term: "5º conceito", score: 5.9, absences: 4, note: "Conceito final fictício, sem tratar como quinto bimestre.", createdAt: now, updatedAt: now, deletedAt: null }
+  );
   state.events = [
     {
       id: uid("evento"), studentId: students[0].id, type: "tutoria-individual", date: daysAgo(16),
@@ -794,7 +938,7 @@ export function computeAlerts(state, referenceDate = new Date()) {
           level: "media",
           studentId: student.id,
           title: "Apoio acadêmico necessário",
-          message: `${student.name}: ${grade.subject} com ${Number(grade.score).toLocaleString("pt-BR")} no ${grade.term}.`
+          message: `${student.name}: ${grade.subject} com ${Number(grade.score).toLocaleString("pt-BR")} ${isFinalConceptTerm(grade.term) ? "no 5º conceito final" : `no ${grade.term}`}.`
         });
       }
     }
@@ -924,6 +1068,931 @@ export function buildManagementReport(state, studentId, options = {}) {
   };
 }
 
+export const DOCUMENT_BLOCKS = [
+  "guardian",
+  "fiap",
+  "fe1",
+  "acompanhamento",
+  "attendance",
+  "grades",
+  "events",
+  "collective"
+];
+
+export function isFinalConceptTerm(term = "") {
+  return /5\s*º\s*conceito/i.test(String(term));
+}
+
+export function gradeTermOrder(term = "") {
+  if (isFinalConceptTerm(term)) return 5;
+  return termNumber(term) || 99;
+}
+
+function normalizeDocumentBlocks(blocks = {}) {
+  const defaults = {
+    guardian: false,
+    fiap: true,
+    fe1: true,
+    acompanhamento: true,
+    attendance: true,
+    grades: true,
+    events: true,
+    collective: true
+  };
+  return Object.fromEntries(DOCUMENT_BLOCKS.map((block) => [
+    block,
+    typeof blocks?.[block] === "boolean" ? blocks[block] : defaults[block]
+  ]));
+}
+
+function normalizeDocumentOptions(options = {}) {
+  const scope = options.scope === "individual" ? "individual" : "todos";
+  const recipient = options.recipient === "tutor" ? "tutor" : "gestao";
+  const format = options.format === "xlsx" ? "xlsx" : "pdf";
+  const throughTerm = [1, 2, 3, 4, 5].includes(Number(options.throughTerm))
+    ? Number(options.throughTerm)
+    : 5;
+  return {
+    model: options.model === "fiap" ? "fiap" : "acompanhamento",
+    scope,
+    studentId: scope === "individual" ? String(options.studentId || "") : null,
+    format,
+    recipient,
+    throughTerm,
+    blocks: normalizeDocumentBlocks(options.blocks),
+    includeGuardianPhone: Boolean(options.includeGuardianPhone && normalizeDocumentBlocks(options.blocks).guardian)
+  };
+}
+
+function documentComparableKey(options) {
+  const normalized = normalizeDocumentOptions(options);
+  return JSON.stringify({
+    model: normalized.model,
+    scope: normalized.scope,
+    studentId: normalized.studentId,
+    recipient: normalized.recipient,
+    throughTerm: normalized.throughTerm,
+    blocks: normalized.blocks,
+    includeGuardianPhone: normalized.includeGuardianPhone
+  });
+}
+
+function normalizeExportGeneration(generation = {}) {
+  const options = normalizeDocumentOptions(generation);
+  return {
+    id: String(generation.id || uid("geracao")),
+    version: Math.max(1, Number(generation.version) || 1),
+    generatedAt: String(generation.generatedAt || nowIso()),
+    model: options.model,
+    scope: options.scope,
+    studentId: options.studentId,
+    studentName: String(generation.studentName || ""),
+    format: options.format,
+    recipient: options.recipient,
+    throughTerm: options.throughTerm,
+    blocks: options.blocks,
+    includeGuardianPhone: options.includeGuardianPhone,
+    previousGenerationId: generation.previousGenerationId || null,
+    previousVersion: generation.previousVersion ? Number(generation.previousVersion) : null,
+    counts: generation.counts && typeof generation.counts === "object" ? structuredClone(generation.counts) : {},
+    changes: generation.changes && typeof generation.changes === "object" ? structuredClone(generation.changes) : {},
+    fingerprints: generation.fingerprints && typeof generation.fingerprints === "object"
+      ? structuredClone(generation.fingerprints)
+      : {},
+    fileName: String(generation.fileName || "")
+  };
+}
+
+function mergeExportHistory(localHistory = [], remoteHistory = []) {
+  const merged = new Map();
+  for (const generation of [...localHistory, ...remoteHistory].map(normalizeExportGeneration)) {
+    const current = merged.get(generation.id);
+    if (!current || generation.generatedAt >= current.generatedAt) {
+      merged.set(generation.id, generation);
+    }
+  }
+  return [...merged.values()].sort((a, b) =>
+    a.version - b.version || a.generatedAt.localeCompare(b.generatedAt) || a.id.localeCompare(b.id)
+  );
+}
+
+function stableDocumentValue(value) {
+  if (Array.isArray(value)) return value.map(stableDocumentValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableDocumentValue(value[key])]));
+  }
+  return value;
+}
+
+function documentFingerprint(value) {
+  const text = JSON.stringify(stableDocumentValue(value));
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function documentEvent(event, recipient) {
+  const base = {
+    id: event.id,
+    studentId: event.studentId,
+    type: event.type,
+    date: event.date,
+    title: event.title || "",
+    fact: event.fact || "",
+    report: event.report || "",
+    nextStep: event.nextStep || "",
+    status: event.status || "",
+    dueDate: event.dueDate || "",
+    visibility: event.visibility || "restrito",
+    updatedAt: event.updatedAt || event.createdAt || ""
+  };
+  if (recipient === "tutor") {
+    return {
+      ...base,
+      tutorReading: event.tutorReading || "",
+      legacyDetails: event.legacyDetails || "",
+      details: event.details || ""
+    };
+  }
+  return base;
+}
+
+function gradeMatrix(grades, recipient) {
+  const bySubject = new Map();
+  for (const grade of grades) {
+    const subject = String(grade.subject || "Componente não informado").trim();
+    const key = subject.toLocaleLowerCase("pt-BR");
+    if (!bySubject.has(key)) {
+      bySubject.set(key, {
+        subject,
+        terms: { 1: null, 2: null, 3: null, 4: null, 5: null },
+        absences: { 1: null, 2: null, 3: null, 4: null, 5: null },
+        notes: {}
+      });
+    }
+    const row = bySubject.get(key);
+    const order = gradeTermOrder(grade.term);
+    if (order < 1 || order > 5) continue;
+    row.terms[order] = Number.isFinite(Number(grade.score)) ? Number(grade.score) : null;
+    row.absences[order] = Number.isFinite(Number(grade.absences)) ? Number(grade.absences) : null;
+    if (recipient === "tutor" && grade.note) row.notes[order] = grade.note;
+  }
+  return [...bySubject.values()].sort((a, b) => a.subject.localeCompare(b.subject, "pt-BR"));
+}
+
+function fiapGradeRows(state, student, options) {
+  const config = normalizeDocumentConfig(state.documentConfig);
+  const fiap = normalizeStudentFiap(student.fiap, student);
+  const configured = fiap.stage === "EM" ? config.subjectsEM : config.subjectsEF;
+  const grades = activeItems(state.grades)
+    .filter((grade) => grade.studentId === student.id)
+    .filter((grade) => gradeTermOrder(grade.term) <= options.throughTerm);
+  const matrix = gradeMatrix(grades, options.recipient);
+  const bySubject = new Map(matrix.map((row) => [row.subject.toLocaleLowerCase("pt-BR"), row]));
+  const rows = configured.map((subject) => bySubject.get(subject.toLocaleLowerCase("pt-BR")) || {
+    subject,
+    terms: { 1: null, 2: null, 3: null, 4: null, 5: null },
+    absences: { 1: null, 2: null, 3: null, 4: null, 5: null },
+    notes: {}
+  });
+  for (const row of matrix) {
+    if (!configured.some((subject) => subject.toLocaleLowerCase("pt-BR") === row.subject.toLocaleLowerCase("pt-BR"))) {
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+function documentFiapPackage(state, student, options) {
+  const config = normalizeDocumentConfig(state.documentConfig);
+  const fiap = normalizeStudentFiap(student.fiap, student);
+  return {
+    schoolName: config.schoolName,
+    tutorName: config.tutorName,
+    stage: fiap.stage,
+    stageLabel: fiap.stage === "EM" ? "Ensino Médio" : "Ensino Fundamental",
+    number: fiap.number,
+    finalConcept: fiap.finalConcept,
+    observations: fiap.observations,
+    causes: structuredClone(fiap.causes),
+    providences: structuredClone(fiap.providences),
+    causeItems: FIAP_CAUSES.map((text, index) => ({
+      code: String(index + 1),
+      text,
+      terms: fiap.causes[String(index + 1)] || []
+    })),
+    providenceItems: FIAP_PROVIDENCES.map((text, index) => {
+      const code = String.fromCharCode(65 + index);
+      return { code, text, terms: fiap.providences[code] || [] };
+    }),
+    subjects: fiapGradeRows(state, student, options)
+  };
+}
+
+function documentStudentPackage(state, student, options) {
+  const recipient = options.recipient;
+  const allAttendance = activeItems(state.attendance)
+    .filter((item) => item.studentId === student.id)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const attendance = options.blocks.attendance ? allAttendance.map((item) => ({
+    id: item.id,
+    studentId: item.studentId,
+    date: item.date,
+    status: item.status || "",
+    note: item.note || "",
+    updatedAt: item.updatedAt || item.createdAt || ""
+  })) : [];
+  const permittedEvents = activeItems(state.events)
+    .filter((event) => event.studentId === student.id && event.type !== "tutoria-coletiva")
+    .filter((event) => recipient === "tutor" || event.visibility === "compartilhavel")
+    .sort((a, b) => a.date.localeCompare(b.date) || String(a.createdAt).localeCompare(String(b.createdAt)));
+  const events = options.blocks.events ? permittedEvents.map((event) => documentEvent(event, recipient)) : [];
+  const allGrades = activeItems(state.grades)
+    .filter((grade) => grade.studentId === student.id)
+    .filter((grade) => gradeTermOrder(grade.term) <= options.throughTerm)
+    .sort((a, b) => a.subject.localeCompare(b.subject, "pt-BR") || gradeTermOrder(a.term) - gradeTermOrder(b.term));
+  const grades = options.blocks.grades ? allGrades.map((grade) => ({
+    id: grade.id,
+    studentId: grade.studentId,
+    subject: grade.subject || "",
+    term: grade.term || "",
+    termOrder: gradeTermOrder(grade.term),
+    score: Number.isFinite(Number(grade.score)) ? Number(grade.score) : null,
+    absences: Number.isFinite(Number(grade.absences)) ? Number(grade.absences) : null,
+    note: recipient === "tutor" ? grade.note || "" : "",
+    updatedAt: grade.updatedAt || grade.createdAt || ""
+  })) : [];
+  const attendanceCounts = {
+    presente: allAttendance.filter((item) => item.status === "presente").length,
+    falta: allAttendance.filter((item) => item.status === "falta").length,
+    justificada: allAttendance.filter((item) => item.status === "justificada").length,
+    total: allAttendance.length
+  };
+  const openActions = permittedEvents
+    .filter((event) => ["aberto", "agendado", "aguardando-retorno"].includes(event.status))
+    .map((event) => documentEvent(event, recipient));
+  const positives = permittedEvents.filter((event) => event.type === "positivo").length;
+  const guardian = options.blocks.guardian ? {
+    name: student.guardianName || "",
+    relation: student.guardianRelation || "",
+    preferredChannel: student.guardianPreferredChannel || "",
+    phone: options.includeGuardianPhone ? student.guardianPhone || "" : "",
+    phoneUpdatedAt: options.includeGuardianPhone ? student.guardianPhoneUpdatedAt || "" : "",
+    email: recipient === "tutor" ? student.guardianEmail || "" : "",
+    emergencyContact: recipient === "tutor" ? student.emergencyContact || "" : ""
+  } : null;
+  const fe1 = options.blocks.fe1 ? {
+    dream: student.dream || "",
+    lifeProject: student.lifeProject || "",
+    strengths: student.strengths || "",
+    attentionPoints: student.attentionPoints || "",
+    protagonism: student.protagonism || "",
+    carePlan: student.carePlan || "",
+    birthDate: recipient === "tutor" ? student.birthDate || "" : "",
+    address: recipient === "tutor" ? student.address || "" : "",
+    notes: recipient === "tutor" ? student.notes || "" : ""
+  } : null;
+  return {
+    id: student.id,
+    name: student.name || "",
+    className: student.className || "",
+    updatedAt: student.updatedAt || student.createdAt || "",
+    guardian,
+    fiap: options.model === "fiap" || options.blocks.fiap
+      ? documentFiapPackage(state, student, options)
+      : null,
+    fe1,
+    acompanhamento: options.blocks.acompanhamento ? {
+      attendanceCounts,
+      openActions,
+      positives,
+      lastEventDate: permittedEvents.at(-1)?.date || "",
+      trends: gradeTrends(allGrades)
+    } : null,
+    attendance,
+    grades,
+    gradeMatrix: options.blocks.grades ? gradeMatrix(allGrades, recipient) : [],
+    events
+  };
+}
+
+function documentFingerprints(students, collective, documentConfig = null) {
+  const fingerprints = {};
+  if (documentConfig) fingerprints["config:document"] = documentFingerprint(documentConfig);
+  for (const student of students) {
+    const { attendance, grades, events, ...studentCore } = student;
+    fingerprints[`students:${student.id}`] = documentFingerprint(studentCore);
+    for (const item of attendance) fingerprints[`attendance:${item.id}`] = documentFingerprint(item);
+    for (const item of grades) fingerprints[`grades:${item.id}`] = documentFingerprint(item);
+    for (const item of events) fingerprints[`events:${item.id}`] = documentFingerprint(item);
+  }
+  for (const item of collective) fingerprints[`collective:${item.id}`] = documentFingerprint(item);
+  return fingerprints;
+}
+
+function documentChanges(current, previous) {
+  const labels = {
+    config: "configuração do documento",
+    students: "tutorado",
+    attendance: "presença",
+    grades: "nota ou conceito",
+    events: "registro",
+    collective: "registro coletivo"
+  };
+  const result = {
+    isInitial: !previous,
+    newItems: 0,
+    changedItems: 0,
+    removedItems: 0,
+    byCollection: {},
+    items: []
+  };
+  const previousFingerprints = previous?.fingerprints || {};
+  for (const collection of Object.keys(labels)) {
+    result.byCollection[collection] = { newItems: 0, changedItems: 0, removedItems: 0 };
+  }
+  for (const [key, fingerprint] of Object.entries(current)) {
+    const [collection, id] = key.split(/:(.*)/s).filter(Boolean);
+    if (!Object.hasOwn(previousFingerprints, key)) {
+      result.newItems += 1;
+      result.byCollection[collection].newItems += 1;
+      if (result.items.length < 30) result.items.push({ collection, id, kind: "novo", label: labels[collection] });
+    } else if (previousFingerprints[key] !== fingerprint) {
+      result.changedItems += 1;
+      result.byCollection[collection].changedItems += 1;
+      if (result.items.length < 30) result.items.push({ collection, id, kind: "alterado", label: labels[collection] });
+    }
+  }
+  for (const key of Object.keys(previousFingerprints)) {
+    if (Object.hasOwn(current, key)) continue;
+    const [collection, id] = key.split(/:(.*)/s).filter(Boolean);
+    result.removedItems += 1;
+    if (result.byCollection[collection]) result.byCollection[collection].removedItems += 1;
+    if (result.items.length < 30) result.items.push({ collection, id, kind: "removido", label: labels[collection] || collection });
+  }
+  return result;
+}
+
+function slugForFile(value = "") {
+  return foldSearchText(value)
+    .replace(/[^0-9a-z]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "tutorado";
+}
+
+export function documentFileName(documentPackage, extension = documentPackage?.format || "pdf") {
+  const date = String(documentPackage.generatedAt || nowIso()).slice(0, 10);
+  const recipient = documentPackage.recipient === "tutor" ? "tutor" : "gestao";
+  const scope = documentPackage.scope === "individual"
+    ? recipient === "tutor"
+      ? slugForFile(documentPackage.students?.[0]?.name || "tutorado")
+      : "tutorado"
+    : "todos";
+  const term = documentPackage.throughTerm === 5
+    ? "ano-com-5-conceito"
+    : `ate-${documentPackage.throughTerm}bim`;
+  const model = documentPackage.model === "fiap" ? "fiap_" : "";
+  return `tutoria-pei_${model}${date}_${recipient}_${scope}_${term}_v${documentPackage.version}.${extension}`;
+}
+
+export function buildDocumentPackage(inputState, rawOptions = {}, generatedAt = nowIso()) {
+  const state = normalizeState(inputState);
+  const options = normalizeDocumentOptions(rawOptions);
+  const allStudents = activeItems(state.students)
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const selected = options.scope === "individual"
+    ? allStudents.filter((student) => student.id === options.studentId)
+    : allStudents;
+  if (options.scope === "individual" && selected.length !== 1) {
+    throw new Error("Selecione um tutorado para gerar o documento individual.");
+  }
+  const students = selected.map((student) => documentStudentPackage(state, student, options));
+  const selectedIds = new Set(selected.map((student) => student.id));
+  const collective = options.blocks.collective
+    ? activeItems(state.events)
+      .filter((event) => event.type === "tutoria-coletiva")
+      .filter((event) => options.scope === "todos" || selectedIds.has(event.studentId))
+      .filter((event) => options.recipient === "tutor" || event.visibility === "compartilhavel")
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((event) => ({
+        ...documentEvent(event, options.recipient),
+        studentName: allStudents.find((student) => student.id === event.studentId)?.name || ""
+      }))
+    : [];
+  const history = mergeExportHistory(state.exportHistory, []);
+  const comparableKey = documentComparableKey(options);
+  const previous = [...history].reverse().find((generation) =>
+    documentComparableKey(generation) === comparableKey
+  ) || null;
+  const version = history.reduce((max, generation) => Math.max(max, generation.version), 0) + 1;
+  const documentConfig = normalizeDocumentConfig(state.documentConfig);
+  const fingerprints = documentFingerprints(
+    students,
+    collective,
+    options.model === "fiap" || options.blocks.fiap ? documentConfig : null
+  );
+  const changes = documentChanges(fingerprints, previous);
+  const counts = {
+    students: students.length,
+    attendance: students.reduce((sum, student) => sum + student.attendance.length, 0),
+    grades: students.reduce((sum, student) => sum + student.grades.length, 0),
+    events: students.reduce((sum, student) => sum + student.events.length, 0),
+    collective: collective.length,
+    fiap: students.filter((student) => student.fiap).length,
+    fiapMarks: students.reduce((sum, student) => sum + Object.values(student.fiap?.causes || {}).flat().length + Object.values(student.fiap?.providences || {}).flat().length, 0),
+    openActions: students.reduce((sum, student) => sum + (student.acompanhamento?.openActions.length || 0), 0)
+  };
+  const documentPackage = {
+    id: uid("geracao"),
+    version,
+    generatedAt,
+    appVersion: APP_VERSION,
+    documentConfig,
+    ...options,
+    studentName: options.scope === "individual" ? selected[0].name : "",
+    previousGenerationId: previous?.id || null,
+    previousVersion: previous?.version || null,
+    previousGeneratedAt: previous?.generatedAt || null,
+    counts,
+    changes,
+    fingerprints,
+    students,
+    collective,
+    summary: {
+      classes: [...new Set(students.map((student) => student.className).filter(Boolean))].sort(),
+      attendancePresent: students.reduce((sum, student) => sum + (student.acompanhamento?.attendanceCounts.presente || 0), 0),
+      attendanceAbsent: students.reduce((sum, student) => sum + (student.acompanhamento?.attendanceCounts.falta || 0), 0),
+      attendanceJustified: students.reduce((sum, student) => sum + (student.acompanhamento?.attendanceCounts.justificada || 0), 0),
+      positives: students.reduce((sum, student) => sum + (student.acompanhamento?.positives || 0), 0)
+    }
+  };
+  documentPackage.fileName = documentFileName(documentPackage, options.format);
+  return documentPackage;
+}
+
+export function registerDocumentGeneration(inputState, documentPackage) {
+  const state = normalizeState(inputState);
+  if (!documentPackage?.id || !documentPackage?.version) {
+    throw new Error("Pacote documental inválido.");
+  }
+  if (state.exportHistory.some((generation) => generation.id === documentPackage.id)) {
+    return { state, generation: state.exportHistory.find((generation) => generation.id === documentPackage.id) };
+  }
+  const generation = normalizeExportGeneration({
+    id: documentPackage.id,
+    version: documentPackage.version,
+    generatedAt: documentPackage.generatedAt,
+    model: documentPackage.model,
+    scope: documentPackage.scope,
+    studentId: documentPackage.studentId,
+    studentName: documentPackage.studentName,
+    format: documentPackage.format,
+    recipient: documentPackage.recipient,
+    throughTerm: documentPackage.throughTerm,
+    blocks: documentPackage.blocks,
+    includeGuardianPhone: documentPackage.includeGuardianPhone,
+    previousGenerationId: documentPackage.previousGenerationId,
+    previousVersion: documentPackage.previousVersion,
+    counts: documentPackage.counts,
+    changes: documentPackage.changes,
+    fingerprints: documentPackage.fingerprints,
+    fileName: documentPackage.fileName
+  });
+  state.exportHistory = mergeExportHistory(state.exportHistory, [generation]);
+  return { state, generation };
+}
+
+function escapeXml(value = "") {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function sheetName(value, used) {
+  let base = String(value || "Aba")
+    .replace(/[\\/?*\[\]:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 31) || "Aba";
+  let name = base;
+  let suffix = 2;
+  while (used.has(name.toLocaleLowerCase("pt-BR"))) {
+    const tail = ` ${suffix}`;
+    name = `${base.slice(0, 31 - tail.length)}${tail}`;
+    suffix += 1;
+  }
+  used.add(name.toLocaleLowerCase("pt-BR"));
+  return name;
+}
+
+function columnName(index) {
+  let value = index + 1;
+  let name = "";
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    value = Math.floor((value - 1) / 26);
+  }
+  return name;
+}
+
+function worksheetXml(rows, widths = []) {
+  const maxColumns = Math.max(1, ...rows.map((row) => row.length));
+  const cols = Array.from({ length: maxColumns }, (_, index) =>
+    `<col min="${index + 1}" max="${index + 1}" width="${widths[index] || 22}" customWidth="1"/>`
+  ).join("");
+  const sheetRows = rows.map((row, rowIndex) => {
+    const cells = row.map((value, columnIndex) => {
+      if (value === null || value === undefined || value === "") return "";
+      const ref = `${columnName(columnIndex)}${rowIndex + 1}`;
+      const style = rowIndex === 0 ? ' s="1"' : "";
+      if (typeof value === "number" && Number.isFinite(value)) {
+        return `<c r="${ref}"${style}><v>${value}</v></c>`;
+      }
+      return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
+    }).join("");
+    return `<row r="${rowIndex + 1}">${cells}</row>`;
+  }).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<cols>${cols}</cols>
+<sheetData>${sheetRows}</sheetData>
+</worksheet>`;
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zipStored(files, date = new Date()) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
+  const dosDate = ((Math.max(1980, date.getFullYear()) - 1980) << 9) |
+    ((date.getMonth() + 1) << 5) | date.getDate();
+  for (const file of files) {
+    const nameBytes = encoder.encode(file.name);
+    const data = typeof file.content === "string" ? encoder.encode(file.content) : file.content;
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true);
+    local.setUint16(8, 0, true);
+    local.setUint16(10, dosTime, true);
+    local.setUint16(12, dosDate, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, 0, true);
+    localParts.push(new Uint8Array(local.buffer), nameBytes, data);
+
+    const central = new DataView(new ArrayBuffer(46));
+    central.setUint32(0, 0x02014b50, true);
+    central.setUint16(4, 20, true);
+    central.setUint16(6, 20, true);
+    central.setUint16(8, 0x0800, true);
+    central.setUint16(10, 0, true);
+    central.setUint16(12, dosTime, true);
+    central.setUint16(14, dosDate, true);
+    central.setUint32(16, crc, true);
+    central.setUint32(20, data.length, true);
+    central.setUint32(24, data.length, true);
+    central.setUint16(28, nameBytes.length, true);
+    central.setUint32(42, offset, true);
+    centralParts.push(new Uint8Array(central.buffer), nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  const parts = [...localParts, ...centralParts, new Uint8Array(end.buffer)];
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const result = new Uint8Array(total);
+  let position = 0;
+  for (const part of parts) {
+    result.set(part, position);
+    position += part.length;
+  }
+  return result;
+}
+
+function documentTermLabel(throughTerm) {
+  return throughTerm === 5 ? "Ano completo, com 5º conceito" : `Até o ${throughTerm}º bimestre`;
+}
+
+function eventRows(events, studentNameById = new Map()) {
+  return events.map((event) => [
+    studentNameById.get(event.studentId) || event.studentName || "",
+    formatDate(event.date),
+    event.type,
+    event.title,
+    event.fact,
+    event.report,
+    event.tutorReading || "",
+    event.nextStep,
+    event.status,
+    event.dueDate ? formatDate(event.dueDate) : "",
+    event.visibility,
+    event.legacyDetails || ""
+  ]);
+}
+
+
+function fiapSheetRows(student, documentPackage) {
+  const fiap = student.fiap;
+  const rows = [
+    [fiap.schoolName, "", "", "", "", "", "", fiap.stageLabel],
+    ["FIAP: Ficha de Avaliação Individual do Aluno", "", "", "", "", "", "", `Versão da geração v${documentPackage.version}`],
+    ["Estudante", student.name, "Turma/série", student.className, "Número", fiap.number, "", "Tutor", fiap.tutorName],
+    ["Disciplina", "1ºB", "2ºB", "3ºB", "4ºB", "5º conceito", "", "Causas prováveis", "1ºB", "2ºB", "3ºB", "4ºB"]
+  ];
+  const leftRows = fiap.subjects.map((row) => [
+    row.subject,
+    row.terms[1], row.terms[2], row.terms[3], row.terms[4], row.terms[5]
+  ]);
+  leftRows.push(
+    ["Conceito final", fiap.finalConcept],
+    ["Observações", fiap.observations],
+    ["Assinatura do tutor", ""],
+    ["Assinatura do responsável", ""]
+  );
+  const rightRows = fiap.causeItems.map((item) => [
+    `${item.code}. ${item.text}`,
+    ...[1, 2, 3, 4].map((term) => item.terms.includes(term) ? "X" : "")
+  ]);
+  rightRows.push(["Providências", "1ºB", "2ºB", "3ºB", "4ºB"]);
+  rightRows.push(...fiap.providenceItems.map((item) => [
+    `${item.code}. ${item.text}`,
+    ...[1, 2, 3, 4].map((term) => item.terms.includes(term) ? "X" : "")
+  ]));
+  const total = Math.max(leftRows.length, rightRows.length);
+  for (let index = 0; index < total; index += 1) {
+    const left = leftRows[index] || [];
+    const right = rightRows[index] || [];
+    rows.push([
+      left[0] || "", left[1] ?? "", left[2] ?? "", left[3] ?? "", left[4] ?? "", left[5] ?? "",
+      "",
+      right[0] || "", right[1] || "", right[2] || "", right[3] || "", right[4] || ""
+    ]);
+  }
+  rows.push(["Aviso", "FIAP gerada localmente a partir do cofre do tutor. Confira a prévia antes de compartilhar."]);
+  return rows;
+}
+
+export function buildDocumentXlsx(documentPackage) {
+  const usedNames = new Set();
+  const sheets = [];
+  const addSheet = (name, rows, widths) => {
+    sheets.push({ name: sheetName(name, usedNames), rows, widths });
+  };
+  const recipientLabel = documentPackage.recipient === "tutor" ? "Tutor" : "Gestão";
+  const scopeLabel = documentPackage.scope === "individual"
+    ? `Individual: ${documentPackage.students[0]?.name || "tutorado"}`
+    : "Todos os tutorados";
+  addSheet("Capa", [
+    [documentPackage.model === "fiap" ? "Tutoria PEI: FIAP, Ficha de Avaliação Individual do Aluno" : "Tutoria PEI: documento de acompanhamento"],
+    ["Modelo", documentPackage.model === "fiap" ? "FIAP A4 paisagem" : "Acompanhamento acumulativo"],
+    ["Escola", documentPackage.documentConfig?.schoolName || "Escola a definir"],
+    ["Tutor", documentPackage.documentConfig?.tutorName || ""],
+    ["Versão da geração", documentPackage.version],
+    ["Gerado em", new Date(documentPackage.generatedAt).toLocaleString("pt-BR")],
+    ["Escopo", scopeLabel],
+    ["Destinatário", recipientLabel],
+    ["Período de notas", documentTermLabel(documentPackage.throughTerm)],
+    ["Versão anterior comparável", documentPackage.previousVersion || "nenhuma, primeira geração deste recorte"],
+    ["Tutorados", documentPackage.counts.students],
+    ["Presenças", documentPackage.counts.attendance],
+    ["Notas e conceitos", documentPackage.counts.grades],
+    ["Registros", documentPackage.counts.events],
+    ["Registros coletivos FE 2", documentPackage.counts.collective],
+    ["Itens novos desde a versão anterior", documentPackage.changes.newItems],
+    ["Itens alterados desde a versão anterior", documentPackage.changes.changedItems],
+    ["Aviso", documentPackage.recipient === "gestao"
+      ? "Documento selecionado para a gestão. Não contém base completa, endereço, registros restritos, observações do tutor, leitura do tutor nem details legado. Telefone só entra com opt-in separado."
+      : "Versão de trabalho do tutor. Arquivo legível com informações completas dos blocos selecionados. Guarde com o mesmo cuidado do cofre."],
+    ["Protótipo", "Dados fictícios para homologação. Ferramenta pessoal do tutor, não é documento oficial da SEDUC."]
+  ], [38, 95]);
+
+  addSheet("Resumo", [
+    ["Tutorado", "Turma", "Presenças", "Faltas na tutoria", "Justificadas", "Ações em aberto", "Registros positivos", "Último registro"],
+    ...documentPackage.students.map((student) => [
+      student.name,
+      student.className,
+      student.acompanhamento?.attendanceCounts.presente ?? "",
+      student.acompanhamento?.attendanceCounts.falta ?? "",
+      student.acompanhamento?.attendanceCounts.justificada ?? "",
+      student.acompanhamento?.openActions.length ?? "",
+      student.acompanhamento?.positives ?? "",
+      student.acompanhamento?.lastEventDate ? formatDate(student.acompanhamento.lastEventDate) : ""
+    ])
+  ], [34, 18, 14, 18, 14, 16, 18, 18]);
+
+  addSheet("Tutorados", [
+    ["Tutorado", "Turma", "Responsável", "Vínculo", "Canal da família", "Telefone", "Telefone atualizado em", "Sonho", "Projeto de Vida", "Virtudes e habilidades", "Pontos de atenção", "Protagonismo Juvenil", "Plano de cuidado", "Nascimento", "Endereço", "Observações restritas"],
+    ...documentPackage.students.map((student) => [
+      student.name,
+      student.className,
+      student.guardian?.name || "",
+      student.guardian?.relation || "",
+      student.guardian?.preferredChannel || "",
+      student.guardian?.phone || "",
+      student.guardian?.phoneUpdatedAt ? formatDate(student.guardian.phoneUpdatedAt) : "",
+      student.fe1?.dream || "",
+      student.fe1?.lifeProject || "",
+      student.fe1?.strengths || "",
+      student.fe1?.attentionPoints || "",
+      student.fe1?.protagonism || "",
+      student.fe1?.carePlan || "",
+      student.fe1?.birthDate ? formatDate(student.fe1.birthDate) : "",
+      student.fe1?.address || "",
+      student.fe1?.notes || ""
+    ])
+  ], [34, 18, 30, 18, 24, 20, 20, 42, 52, 42, 42, 42, 42, 16, 42, 42]);
+
+  if (documentPackage.blocks.attendance) {
+    addSheet("Frequência", [
+      ["Tutorado", "Turma", "Data", "Presença na tutoria", "Nota observável"],
+      ...documentPackage.students.flatMap((student) => student.attendance.map((item) => [
+        student.name, student.className, formatDate(item.date), item.status, item.note
+      ]))
+    ], [34, 18, 16, 22, 70]);
+  }
+
+  if (documentPackage.blocks.grades) {
+    addSheet("Notas_5_conceito", [
+      ["Tutorado", "Turma", "Componente", "1º bimestre", "2º bimestre", "3º bimestre", "4º bimestre", "5º conceito", "Faltas 1º", "Faltas 2º", "Faltas 3º", "Faltas 4º", "Faltas no fechamento"],
+      ...documentPackage.students.flatMap((student) => student.gradeMatrix.map((row) => [
+        student.name,
+        student.className,
+        row.subject,
+        row.terms[1], row.terms[2], row.terms[3], row.terms[4], row.terms[5],
+        row.absences[1], row.absences[2], row.absences[3], row.absences[4], row.absences[5]
+      ]))
+    ], [34, 18, 28, 16, 16, 16, 16, 16, 12, 12, 12, 12, 20]);
+  }
+
+  if (documentPackage.blocks.events) {
+    const names = new Map(documentPackage.students.map((student) => [student.id, student.name]));
+    addSheet("Registros", [
+      ["Tutorado", "Data", "Tipo", "Título", "Fato observado", "Relato", "Leitura do tutor", "Próximo passo ou combinado", "Situação", "Prazo", "Visibilidade", "Detalhe legado"],
+      ...eventRows(documentPackage.students.flatMap((student) => student.events), names)
+    ], [34, 16, 24, 42, 58, 58, 58, 58, 20, 16, 18, 58]);
+  }
+
+  if (documentPackage.blocks.collective) {
+    addSheet("FE2_Coletiva", [
+      ["Tutorado relacionado", "Data", "Tipo", "Título", "Fato observado", "Relato", "Leitura do tutor", "Próximo passo ou combinado", "Situação", "Prazo", "Visibilidade", "Detalhe legado"],
+      ...eventRows(documentPackage.collective)
+    ], [34, 16, 24, 42, 58, 58, 58, 58, 20, 16, 18, 58]);
+  }
+
+  if (documentPackage.blocks.fe1) {
+    documentPackage.students.forEach((student, index) => {
+      addSheet(`FE1 ${index + 1} ${student.name}`, [
+        ["FE 1: ficha individual de tutoria", student.name],
+        ["Turma", student.className],
+        ["Responsável", student.guardian?.name || ""],
+        ["Canal da família", student.guardian?.preferredChannel || ""],
+        ["Telefone", student.guardian?.phone || ""],
+        ["Sonho", student.fe1?.dream || ""],
+        ["Projeto de Vida", student.fe1?.lifeProject || ""],
+        ["Virtudes e habilidades", student.fe1?.strengths || ""],
+        ["Pontos de atenção", student.fe1?.attentionPoints || ""],
+        ["Protagonismo Juvenil", student.fe1?.protagonism || ""],
+        ["Plano de cuidado", student.fe1?.carePlan || ""],
+        ["Presenças na tutoria", student.acompanhamento?.attendanceCounts.presente ?? ""],
+        ["Faltas na tutoria", student.acompanhamento?.attendanceCounts.falta ?? ""],
+        ["Ações em aberto", student.acompanhamento?.openActions.length ?? ""],
+        ["Nascimento", student.fe1?.birthDate ? formatDate(student.fe1.birthDate) : ""],
+        ["Endereço", student.fe1?.address || ""],
+        ["Observações restritas", student.fe1?.notes || ""]
+      ], [38, 95]);
+    });
+  }
+
+  if (documentPackage.model === "fiap" || documentPackage.blocks.fiap) {
+    documentPackage.students.forEach((student, index) => {
+      if (!student.fiap) return;
+      addSheet(
+        `FIAP ${index + 1} ${student.name}`,
+        fiapSheetRows(student, documentPackage),
+        [38, 10, 10, 10, 10, 14, 3, 72, 9, 9, 9, 9]
+      );
+    });
+  }
+
+  const workbookSheets = sheets.map((sheet, index) =>
+    `<sheet name="${escapeXml(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`
+  ).join("");
+  const workbookRels = sheets.map((sheet, index) =>
+    `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`
+  ).join("");
+  const contentTypes = sheets.map((sheet, index) =>
+    `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+  ).join("");
+  const files = [
+    {
+      name: "[Content_Types].xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
+${contentTypes}
+</Types>`
+    },
+    {
+      name: "_rels/.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
+</Relationships>`
+    },
+    {
+      name: "docProps/core.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<dc:title>Tutoria PEI, documento de acompanhamento v${documentPackage.version}</dc:title>
+<dc:creator>Tutoria PEI</dc:creator>
+<dcterms:created xsi:type="dcterms:W3CDTF">${escapeXml(documentPackage.generatedAt)}</dcterms:created>
+</cp:coreProperties>`
+    },
+    {
+      name: "docProps/app.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Tutoria PEI</Application></Properties>`
+    },
+    {
+      name: "xl/workbook.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<workbookPr/>
+<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="18000" windowHeight="9000"/></bookViews>
+<sheets>${workbookSheets}</sheets>
+</workbook>`
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRels}</Relationships>`
+    },
+    {
+      name: "xl/styles.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`
+    },
+    ...sheets.map((sheet, index) => ({
+      name: `xl/worksheets/sheet${index + 1}.xml`,
+      content: worksheetXml(sheet.rows, sheet.widths)
+    }))
+  ];
+  return zipStored(files, new Date(documentPackage.generatedAt));
+}
+
+
 const CONFLICT_TEXT_FIELDS = {
   students: ["dream", "lifeProject", "strengths", "attentionPoints", "protagonism", "carePlan", "notes"],
   events: ["fact", "report", "tutorReading", "nextStep", "details"],
@@ -1017,7 +2086,7 @@ export function mergeStates(localInput, remoteInput) {
   ).values()];
   const merged = {
     ...structuredClone(local),
-    schema: Math.max(2, local.schema || 1, remote.schema || 1),
+    schema: Math.max(4, local.schema || 1, remote.schema || 1),
     vaultId: remote.vaultId || local.vaultId || null,
     createdAt: [local.createdAt, remote.createdAt].filter(Boolean).sort()[0] || nowIso(),
     updatedAt: nowIso(),
@@ -1029,6 +2098,10 @@ export function mergeStates(localInput, remoteInput) {
     events: mergeCollection(local.events, remote.events, "events", conflicts),
     attendance: mergeCollection(local.attendance, remote.attendance, "attendance", conflicts),
     grades: mergeCollection(local.grades, remote.grades, "grades", conflicts),
+    exportHistory: mergeExportHistory(local.exportHistory, remote.exportHistory),
+    documentConfig: String(remote.documentConfig?.updatedAt || "") > String(local.documentConfig?.updatedAt || "")
+      ? normalizeDocumentConfig(remote.documentConfig)
+      : normalizeDocumentConfig(local.documentConfig),
     conflicts
   };
   return normalizeState(merged);
@@ -1302,7 +2375,9 @@ export function cleanedCycleState(state) {
   clean.lastBackupAt = nowIso();
   clean.lastSyncAt = null;
   clean.lastSyncRevision = null;
-  return clean;
+  clean.exportHistory = [];
+  clean.documentConfig = normalizeDocumentConfig(state.documentConfig);
+  return normalizeState(clean);
 }
 
 export function formatDate(value) {

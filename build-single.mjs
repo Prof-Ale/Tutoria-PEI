@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const output = process.argv[2] || path.join(dir, "..", "Tutoria-PEI-prototipo-v0.2.3-homologacao.html");
+const output = process.argv[2] || path.join(dir, "..", "Tutoria-PEI-prototipo-v0.2.4-homologacao.html");
 const [html, css, core, app] = await Promise.all([
   readFile(path.join(dir, "index.html"), "utf8"),
   readFile(path.join(dir, "styles.css"), "utf8"),

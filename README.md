@@ -1,12 +1,12 @@
-# Tutoria PEI: protótipo v0.2.3
+# Tutoria PEI: protótipo v0.2.4
 
 Protótipo pessoal do Prof. Alê para acompanhar tutorados do PEI. Esta versão usa somente estudantes fictícios e serve para homologação da experiência, do cofre cifrado, do backup e da sincronização entre celular e laptop.
 
 Não cadastre aluno real neste protótipo. A base real de 2027 deve começar limpa, em cofre novo, depois da homologação completa.
 
-Estado em 22/12/2026: a v0.2.3 foi construída após auditoria completa e publicada no GitHub Pages com autorização do capitão. A homologação real entre laptop e celular ainda está pendente.
+Estado em 23/12/2026: a v0.2.4 está publicada no GitHub Pages, com gerador de documentos adaptado ao modelo FIAP enviado pelo capitão. Ele homologou a FIAP individual, de todos, PDF, XLSX, celular e bloqueio. A homologação real da sincronização entre laptop e celular continua pendente, assim como a impressão física explicitada.
 
-## Princípio central da v0.2.3
+## Princípio central herdado da v0.2.3
 
 Existe um único cofre, com uma única identidade, uma única chave de dados e uma única chave de recuperação.
 
@@ -32,8 +32,15 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Presença na tutoria por data: presente, falta ou justificada, com nota curta observável opcional. Sem humor, gráfico ou etiqueta permanente.
 - Registros estruturados em fato observado, relato, leitura do tutor como interpretação e próximo passo ou combinado.
 - Busca de tutorados e registros por termos separados, com prefixo, ordem livre e sem depender de acento. Exemplo: `test sync` encontra `Teste Sync Laptop 2212`.
-- Nota, faltas e tendência simples por componente entre bimestres vizinhos, sem nota de risco.
+- Nota, faltas e tendência simples por componente entre bimestres vizinhos, sem nota de risco. O 5º conceito final pode ser lançado por componente e não entra na tendência como quinto bimestre.
 - Ficha completa com linha do tempo.
+- Tela Documentos com geração acumulativa individual ou de todos os tutorados, em PDF imprimível ou planilha XLSX local, para gestão filtrada ou tutor em versão de trabalho.
+- Modelo FIAP, Ficha de Avaliação Individual do Aluno, em A4 paisagem, uma página por tutorado, individual ou todos, com disciplinas de EF ou EM, notas de 1º a 4º bimestre, 5º conceito, conceito final, observações, assinaturas, causas 1 a 16 e providências A a M marcadas por bimestre.
+- Configuração da FIAP dentro do cofre cifrado: nome da escola, nome do tutor e listas editáveis de disciplinas EF e EM. O padrão é Escola a definir, porque a escola de 2027 ainda não está confirmada. Nenhum nome de escola de 2026 fica fixo no produto.
+- Editor de FIAP por tutorado na tela Documentos, com etapa, número, conceito final, observações e marcações por bimestre. Etapa e número também aparecem no cadastro do tutorado.
+- Histórico de gerações dentro do cofre cifrado, com versão sequencial, data, escopo, formato, destinatário, período de notas, contagens, referência à geração anterior comparável e identificação de itens novos, alterados ou removidos do recorte.
+- Documento com capa, resumo geral quando todos, seção por tutorado, FE 1, acompanhamento, frequência na tutoria, notas de 1º a 4º bimestre, 5º conceito, registros permitidos e FE 2 coletiva, conforme blocos selecionados.
+- Planilha XLSX gerada no aparelho, sem biblioteca externa, com abas Capa, Resumo, Tutorados, Frequência, Notas_5_conceito, Registros, FE2_Coletiva, FE1 por tutorado quando o bloco está selecionado e aba FIAP por tutorado quando o modelo FIAP ou o bloco FIAP está selecionado.
 - Relatório para gestão fechado por padrão: nenhum bloco e nenhum registro começam marcados. Telefone do responsável só entra com marcação separada. `details` legado não entra automaticamente.
 - Exportação e importação de backup cifrado, com bloqueio de backup de outro cofre quando as identidades são conhecidas.
 - Mesclagem com preservação de versão divergente como conflito e tela de resolução lado a lado.
@@ -42,9 +49,9 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Service worker com navegação buscando rede primeiro e voltando ao cache quando offline. Arquivo único não tenta registrar service worker.
 - Auditoria pré-GitHub local e `.gitignore` para cofres, backups e arquivos de ciclo.
 
-## O que a v0.2.3 ainda não resolve
+## O que a v0.2.4 ainda não resolve
 
-Estes itens ficaram para a v0.2.4 ou homologação posterior:
+Estes itens continuam para versão futura ou homologação posterior:
 
 - exclusão individual propagável, tombstones e barreira completa contra ressurreição após limpeza de ciclo;
 - conflitos determinísticos que nunca retornam após resolução;
@@ -54,7 +61,8 @@ Estes itens ficaram para a v0.2.4 ou homologação posterior:
 - persistência local transacional ou com slot anterior;
 - política completa de minimização, retenção, acesso, correção e exclusão;
 - acessibilidade completa, instalação PWA comprovada e impressão física homologada;
-- relatórios completos FE 1 e FE 2;
+- conferência do modelo FIAP gerado contra o uso real da nova escola, quando ela for conhecida;
+- homologação física do PDF, da planilha e da impressão nos aparelhos do capitão;
 - uso com turma real.
 
 ## Testes automatizados
@@ -66,7 +74,7 @@ node tests.mjs
 node audit-pre-github.mjs .
 ```
 
-A suíte v0.2.3 cobre o núcleo anterior e acrescenta regressões para:
+A suíte v0.2.4 cobre o núcleo anterior e acrescenta regressões para:
 
 - busca por termos, prefixo, ordem e acento;
 - relatório fechado por padrão, telefone opcional e `details` legado bloqueado;
@@ -80,26 +88,87 @@ A suíte v0.2.3 cobre o núcleo anterior e acrescenta regressões para:
 - senha errada no cofre remoto;
 - identidade diferente sem mistura de bases;
 - falha parcial de upload sem alterar estado local;
-- mudança concorrente no Drive com nova leitura e mesclagem.
+- mudança concorrente no Drive com nova leitura e mesclagem;
+- 5º conceito no documento sem entrar na tendência;
+- documento da gestão sem telefone por padrão, endereço, restrito, leitura do tutor ou details legado;
+- gerações acumulativas com versão, anterior comparável e novidades;
+- histórico de gerações preservado no merge e limpo no novo ciclo;
+- XLSX como ZIP válido, com abas esperadas, FE1, FE2 e nota numérica;
+- padrões FIAP EF e EM, disciplinas exatas, causas 1 a 16 e providências A a M;
+- migração de estado antigo sem FIAP e sem configuração;
+- marcações FIAP por bimestre, conceito final e observações;
+- escola configurável, sem nome antigo fixo;
+- FIAP individual e todos, com filtros de gestão;
+- novidade após alterar FIAP ou configuração;
+- XLSX com aba FIAP por tutorado, marcações X e nota numérica;
+- HTML e CSS da FIAP com duas metades, quebra por tutorado e página A4 paisagem.
 
 Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
 
-## Homologação real da v0.2.3
+## Documentos acumulativos da v0.2.4
+
+Na tela Documentos, escolha:
+
+1. Modelo: acompanhamento acumulativo ou FIAP.
+2. Escopo: todos os tutorados ou individual.
+3. Formato: PDF para imprimir ou salvar, ou planilha XLSX.
+4. Destinatário: gestão, versão filtrada, ou tutor, versão de trabalho.
+5. Notas até o bimestre desejado ou ano completo com 5º conceito.
+6. Blocos do acompanhamento: FIAP, responsável, FE 1, acompanhamento, frequência, notas, registros e FE 2 coletiva. No modelo FIAP, os blocos do acompanhamento ficam desativados e sai somente a ficha.
+
+A prévia mostra a próxima versão, contagens, arquivo que será gerado e novidades desde a geração anterior comparável. Comparável significa mesmo modelo, mesmo escopo, mesmo tutorado quando individual, mesmo destinatário, mesmo período de notas, mesmos blocos e mesmo opt-in de telefone. Alterações na FIAP ou na configuração da escola, tutor e disciplinas entram nas novidades da próxima geração comparável. O formato pode mudar sem perder a comparação.
+
+Cada geração é acumulativa: ela inclui todos os dados permitidos até aquele momento, não somente o bimestre novo. O histórico fica dentro do cofre cifrado e sincroniza com a base. Versões anteriores não são apagadas pelo gerador. Ao arquivar e limpar o ciclo, o histórico da base ativa recomeça, porque o arquivo cifrado do ciclo anterior guarda o estado completo.
+
+Para a gestão, o documento nasce filtrado: sem endereço, sem telefone por padrão, sem observações restritas, sem leitura do tutor, sem details legado e somente com registros compartilháveis. Telefone só entra com opt-in separado e bloco de responsável marcado. Para o tutor, os blocos selecionados podem incluir informações completas, inclusive restritas, com aviso de arquivo legível.
+
+PDF e XLSX são arquivos legíveis fora do cofre. Confira a prévia, o destinatário e o nome do arquivo antes de compartilhar. O nome usa data, destinatário, escopo, período e versão. Para gestão, o nome individual não leva o nome do tutorado.
+
+
+## FIAP da v0.2.4
+
+A FIAP usa somente os campos do modelo: escola, etapa, estudante, turma ou série, número, tutor, disciplinas, notas, 5º conceito, conceito final, observações, assinaturas, causas e providências. Telefone, endereço, registros restritos, leitura do tutor e details legado não entram na FIAP, nem na versão do tutor.
+
+As listas padrão são as do modelo enviado pelo capitão: 18 disciplinas no Ensino Fundamental e 21 no Ensino Médio. Elas podem ser editadas na tela Documentos, uma por linha, e ficam guardadas no cofre cifrado. Ao limpar o ciclo, a configuração da escola, tutor e disciplinas é preservada para o próximo ciclo, mas tutorados, registros e histórico de gerações da base ativa são limpos conforme o fluxo de arquivamento.
+
+No PDF, cada FIAP ocupa uma página A4 paisagem. Na planilha, cada tutorado ganha uma aba FIAP com as duas metades lado a lado: disciplinas e fechamento à esquerda, causas e providências à direita, com X nas marcações e notas numéricas quando o lançamento é numérico.
+
+## Homologação da v0.2.4
+
+O capitão homologou este roteiro em 23/12/2026 e relatou todos ok: individual, todos, PDF, XLSX, celular e bloqueio. Faça novas conferências somente com dados fictícios.
+
+1. Abra a v0.2.4 local ou o arquivo único e crie ou abra a demonstração fictícia.
+2. Confira a versão v0.2.4 depois de abrir o cofre.
+3. Em Nota e frequência, lance um 5º conceito fictício e confira que ele aparece na ficha sem virar tendência.
+4. Abra Documentos e gere PDF de todos para gestão. Confira capa, versão v1, resumo, FE 1, acompanhamento, frequência, notas com 5º conceito, registros compartilháveis e FE 2.
+5. Gere XLSX de todos para gestão e abra a planilha. Confira as abas e se não há telefone, endereço, restrito ou leitura do tutor.
+6. Crie um registro compartilhável fictício novo, volte a Documentos e confira a prévia da v2 com novidade identificada.
+7. Gere documento individual para gestão e confira que o nome do arquivo não leva o nome do tutorado.
+8. Gere versão do tutor somente para conferir o aviso e os blocos completos. Não compartilhe esse arquivo.
+9. Em Documentos, confira a configuração da FIAP: Escola a definir, tutor e listas EF e EM. Troque para um nome fictício de escola, salve e confira a prévia.
+10. Edite a FIAP de um tutorado fictício: etapa, número, conceito final, observações, uma causa e uma providência por bimestre. Salve.
+11. Gere PDF FIAP de todos para gestão e confira uma página A4 paisagem por tutorado, duas metades, marcações, conceito final, observações e assinaturas, sem telefone ou endereço.
+12. Gere XLSX FIAP e confira uma aba FIAP por tutorado, com X nas marcações e notas numéricas.
+13. Altere uma marcação da FIAP e confira que a próxima prévia comparável mostra novidade.
+14. Bloqueie o cofre e confira que prévia, histórico, configuração, editor da FIAP e área de impressão somem da tela.
+15. No celular, confira a tela Documentos e o editor da FIAP sem corte à direita.
+
+## Homologação real da sincronização publicada
 
 Faça somente com dados fictícios.
 
 ### No laptop
 
-1. Abra a v0.2.3 publicada no laptop e confirme a versão visível.
+1. Abra a v0.2.4 publicada no laptop e confirme a versão visível depois de abrir o cofre.
 2. Abra o cofre fictício existente ou crie a demonstração se este for o primeiro aparelho.
-3. Confira em Cofre e Drive: versão v0.2.3, código do cofre e estado de envio.
+3. Confira em Cofre e Drive: versão visível, código do cofre e estado de envio.
 4. Crie ou confira o tutorado fictício `Teste Sync Laptop 2212`, turma `TESTE`.
 5. Sincronize com a conta Google pessoal e o Client ID já criado.
 6. Anote somente o código curto do cofre mostrado na tela. Não anote senha nem chave na conversa.
 
 ### No celular
 
-1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.3.
+1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.4 depois de abrir o cofre.
 2. Na tela inicial, digite a mesma senha do cofre do laptop.
 3. Cole o mesmo Client ID usado no laptop.
 4. Toque em Entrar com cofre existente do Drive.
@@ -138,7 +207,7 @@ Checklist:
 1. Rodar `node tests.mjs` e `node audit-pre-github.mjs .`. Erro da auditoria bloqueia a publicação.
 2. Conferir que só entram código, documentação, testes e dados fictícios.
 3. Publicar `index.html`, `styles.css`, `app.js`, `core.js`, `manifest.webmanifest`, `icon.svg` e `sw.js` na mesma pasta.
-4. Confirmar cache `tutoria-pei-prototipo-v0.2.3` e arquivos com query `v=0.2.3`.
+4. Confirmar cache `tutoria-pei-prototipo-v0.2.4` e arquivos com query `v=0.2.4`.
 5. Abrir no laptop e no celular, confirmar versão visível e código do cofre.
 6. Repetir marcador ida e volta somente com dados fictícios.
 7. Só depois da homologação completa criar o cofre real limpo de 2027.
@@ -177,8 +246,8 @@ O script procura nomes fictícios de demonstração, possíveis telefones e arqu
 
 - `index.html`: estrutura das telas.
 - `styles.css`: visual responsivo e impressão.
-- `core.js`: identidade do cofre, dados fictícios, migração, alertas, tendência, relatório seletivo, conflitos, mesclagem, criptografia e sincronização testável.
-- `app.js`: interface, cofre local, backup, entrada pelo Drive e sincronização com Google Drive pessoal.
+- `core.js`: identidade do cofre, dados fictícios, migração, alertas, tendência, relatório seletivo, documentos acumulativos, XLSX local, conflitos, mesclagem, criptografia e sincronização testável.
+- `app.js`: interface, tela Documentos, PDF imprimível, cofre local, backup, entrada pelo Drive e sincronização com Google Drive pessoal.
 - `manifest.webmanifest` e `sw.js`: base instalável e offline quando servido por HTTPS.
 - `tests.mjs`: testes automatizados do núcleo e da sincronização com Drive falso.
 - `audit-pre-github.mjs`: auditoria local antes de qualquer push.

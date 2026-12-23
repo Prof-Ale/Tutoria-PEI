@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   buildDaySummary,
+  buildDocumentPackage,
+  buildDocumentXlsx,
   buildManagementReport,
   cleanedCycleState,
   composeEventDetails,
@@ -10,12 +13,17 @@ import {
   encryptState,
   encryptStateWithSession,
   eventMatchesSearch,
+  FIAP_CAUSES,
+  FIAP_PROVIDENCES,
+  FIAP_SUBJECTS_EF,
+  FIAP_SUBJECTS_EM,
   formatDate,
   gradeTrends,
   isValidDriveClientId,
   mergeStates,
   normalizeState,
   recoverVaultEnvelope,
+  registerDocumentGeneration,
   resolveConflict,
   seedFictionalState,
   studentMatchesSearch,
@@ -133,7 +141,8 @@ await test("migração v0.1 preserva details legado e cria campos da v0.2", () =
     conflicts: []
   };
   const migrated = normalizeState(legacy);
-  assert.equal(migrated.schema, 2);
+  assert.equal(migrated.schema, 4);
+  assert.deepEqual(migrated.exportHistory, []);
   assert.equal(migrated.students[0].guardianPreferredChannel, "");
   assert.equal(migrated.students[0].guardianPhoneUpdatedAt, "");
   assert.equal(migrated.events[0].details, "Texto antigo preservado");
@@ -803,6 +812,336 @@ await test("mudança concorrente no Drive força nova leitura e mescla sem perde
   assert.equal(result.attempts, 2);
   assert.ok(result.state.events.some((event) => event.id === "evento-local-concorrente"));
   assert.ok(result.state.events.some((event) => event.id === "evento-concorrente-remoto"));
+});
+
+
+await test("5º conceito entra no documento sem virar quinto bimestre na tendência", () => {
+  const grades = [
+    { id: "g3", studentId: "aluno-ficticio-1", subject: "Matemática", term: "3º bimestre", score: 6, absences: 1, updatedAt: "2027-01-01T00:00:00.000Z", deletedAt: null },
+    { id: "g4", studentId: "aluno-ficticio-1", subject: "Matemática", term: "4º bimestre", score: 7, absences: 1, updatedAt: "2027-01-02T00:00:00.000Z", deletedAt: null },
+    { id: "g5", studentId: "aluno-ficticio-1", subject: "Matemática", term: "5º conceito", score: 9, absences: 2, updatedAt: "2027-01-03T00:00:00.000Z", deletedAt: null }
+  ];
+  const trends = gradeTrends(grades);
+  assert.equal(trends.length, 1);
+  assert.equal(trends[0].previousTerm, "3º bimestre");
+  assert.equal(trends[0].currentTerm, "4º bimestre");
+  const state = seedFictionalState();
+  const documentPackage = buildDocumentPackage(state, {
+    scope: "individual",
+    studentId: "aluno-ficticio-1",
+    recipient: "gestao",
+    format: "pdf",
+    throughTerm: 5
+  }, "2026-12-23T12:00:00.000Z");
+  const row = documentPackage.students[0].gradeMatrix.find((item) => item.subject === "Matemática");
+  assert.equal(row.terms[5], 7.8);
+});
+
+await test("documento da gestão filtra telefone, endereço, restrito, leitura e details legado", () => {
+  const state = seedFictionalState();
+  state.events.push({
+    id: "evento-legado-documento",
+    studentId: "aluno-ficticio-1",
+    type: "conversa",
+    date: "2026-12-20",
+    title: "Legado compartilhável",
+    fact: "",
+    report: "",
+    tutorReading: "LEITURA_SECRETA_DOCUMENTO",
+    nextStep: "",
+    details: "DETAILS_LEGADO_SECRETO",
+    legacyDetails: "DETAILS_LEGADO_SECRETO",
+    visibility: "compartilhavel",
+    status: "concluido",
+    createdAt: "2026-12-20T12:00:00.000Z",
+    updatedAt: "2026-12-20T12:00:00.000Z",
+    deletedAt: null
+  });
+  const options = {
+    scope: "individual",
+    studentId: "aluno-ficticio-1",
+    recipient: "gestao",
+    format: "pdf",
+    throughTerm: 5,
+    blocks: { guardian: true, fe1: true, acompanhamento: true, attendance: true, grades: true, events: true, collective: true }
+  };
+  const filtered = buildDocumentPackage(state, options, "2026-12-23T12:00:00.000Z");
+  const filteredText = JSON.stringify(filtered);
+  assert.equal(filtered.students[0].guardian.phone, "");
+  assert.ok(!filteredText.includes("(11) 90000-0001"));
+  assert.ok(!filteredText.includes("Rua das Palmeiras"));
+  assert.ok(!filteredText.includes("Registro fictício para testar a ferramenta"));
+  assert.ok(!filteredText.includes("LEITURA_SECRETA_DOCUMENTO"));
+  assert.ok(!filteredText.includes("DETAILS_LEGADO_SECRETO"));
+  assert.ok(!filteredText.includes("Interpretação do tutor"));
+  const withPhone = buildDocumentPackage(state, { ...options, includeGuardianPhone: true }, "2026-12-23T12:00:00.000Z");
+  assert.equal(withPhone.students[0].guardian.phone, "(11) 90000-0001");
+  assert.ok(!JSON.stringify(withPhone).includes("Rua das Palmeiras"));
+  const tutor = buildDocumentPackage(state, { ...options, recipient: "tutor", includeGuardianPhone: true }, "2026-12-23T12:00:00.000Z");
+  const tutorText = JSON.stringify(tutor);
+  assert.ok(tutorText.includes("Rua das Palmeiras"));
+  assert.ok(tutorText.includes("LEITURA_SECRETA_DOCUMENTO"));
+  assert.ok(tutorText.includes("DETAILS_LEGADO_SECRETO"));
+});
+
+await test("gerações acumulativas versionam, apontam anterior e identificam novidades", () => {
+  let state = seedFictionalState();
+  const options = { scope: "todos", recipient: "gestao", format: "pdf", throughTerm: 5 };
+  const first = buildDocumentPackage(state, options, "2026-12-23T12:00:00.000Z");
+  assert.equal(first.version, 1);
+  assert.equal(first.previousVersion, null);
+  assert.ok(first.changes.isInitial);
+  state = registerDocumentGeneration(state, first).state;
+  assert.equal(state.exportHistory.length, 1);
+
+  state.students[0].carePlan = "Plano fictício atualizado para a segunda geração.";
+  state.students[0].updatedAt = "2026-12-23T13:00:00.000Z";
+  state.events.push({
+    id: "evento-novo-geracao-2",
+    studentId: state.students[0].id,
+    type: "positivo",
+    date: "2026-12-23",
+    title: "Avanço novo fictício",
+    fact: "Avanço registrado depois da primeira geração.",
+    report: "",
+    tutorReading: "Leitura restrita não entra para gestão.",
+    nextStep: "Reconhecer na tutoria coletiva.",
+    details: "",
+    visibility: "compartilhavel",
+    status: "concluido",
+    createdAt: "2026-12-23T13:00:00.000Z",
+    updatedAt: "2026-12-23T13:00:00.000Z",
+    deletedAt: null
+  });
+  const second = buildDocumentPackage(state, options, "2026-12-23T14:00:00.000Z");
+  assert.equal(second.version, 2);
+  assert.equal(second.previousVersion, 1);
+  assert.equal(second.previousGenerationId, first.id);
+  assert.equal(second.counts.events, first.counts.events + 1);
+  assert.ok(second.changes.newItems >= 1);
+  assert.ok(second.changes.changedItems >= 1);
+  state = registerDocumentGeneration(state, second).state;
+  assert.deepEqual(state.exportHistory.map((generation) => generation.version), [1, 2]);
+
+  const individual = buildDocumentPackage(state, {
+    scope: "individual",
+    studentId: state.students[0].id,
+    recipient: "gestao",
+    format: "xlsx",
+    throughTerm: 5
+  }, "2026-12-23T15:00:00.000Z");
+  assert.equal(individual.version, 3);
+  assert.equal(individual.previousVersion, null);
+  assert.equal(individual.counts.students, 1);
+  assert.ok(individual.fileName.includes("_gestao_tutorado_"));
+  assert.ok(!individual.fileName.includes("Marina"));
+});
+
+await test("merge preserva histórico de gerações dos dois aparelhos", () => {
+  const base = seedFictionalState();
+  const first = buildDocumentPackage(base, { scope: "todos", recipient: "gestao", format: "pdf", throughTerm: 2 }, "2026-12-23T12:00:00.000Z");
+  const local = registerDocumentGeneration(base, first).state;
+  const second = buildDocumentPackage(base, { scope: "individual", studentId: base.students[0].id, recipient: "tutor", format: "xlsx", throughTerm: 5 }, "2026-12-23T13:00:00.000Z");
+  second.version = 2;
+  const remote = registerDocumentGeneration(base, second).state;
+  const merged = mergeStates(local, remote);
+  assert.equal(merged.exportHistory.length, 2);
+  assert.deepEqual(merged.exportHistory.map((generation) => generation.version), [1, 2]);
+  assert.equal(cleanedCycleState(merged).exportHistory.length, 0);
+});
+
+await test("XLSX local é ZIP válido com abas, FE1, FE2 e nota numérica", () => {
+  const state = seedFictionalState();
+  const documentPackage = buildDocumentPackage(state, {
+    scope: "todos",
+    recipient: "gestao",
+    format: "xlsx",
+    throughTerm: 5,
+    blocks: { guardian: true, fe1: true, acompanhamento: true, attendance: true, grades: true, events: true, collective: true }
+  }, "2026-12-23T12:00:00.000Z");
+  const bytes = buildDocumentXlsx(documentPackage);
+  assert.equal(bytes[0], 0x50);
+  assert.equal(bytes[1], 0x4b);
+  const text = new TextDecoder().decode(bytes);
+  for (const expected of ["[Content_Types].xml", "xl/workbook.xml", "Capa", "Resumo", "Tutorados", "Frequência", "Notas_5_conceito", "Registros", "FE2_Coletiva", "FE1 1", "5º conceito", "<v>7.8</v>"]) {
+    assert.ok(text.includes(expected), `XLSX sem ${expected}`);
+  }
+  assert.ok(!text.includes("Rua das Palmeiras"));
+  assert.ok(!text.includes("(11) 90000-0001"));
+  assert.ok(!text.includes("Interpretação do tutor"));
+});
+
+
+await test("FIAP nasce com padrões EF e EM, escola configurável e marcações fictícias", () => {
+  const state = seedFictionalState();
+  assert.equal(state.schema, 4);
+  assert.equal(state.documentConfig.schoolName, "Escola a definir");
+  assert.ok(!JSON.stringify(state.documentConfig).includes("Milton de Tolosa"));
+  assert.deepEqual(state.documentConfig.subjectsEF, FIAP_SUBJECTS_EF);
+  assert.deepEqual(state.documentConfig.subjectsEM, FIAP_SUBJECTS_EM);
+  assert.equal(FIAP_SUBJECTS_EF.length, 18);
+  assert.equal(FIAP_SUBJECTS_EM.length, 21);
+  assert.equal(FIAP_CAUSES.length, 16);
+  assert.equal(FIAP_PROVIDENCES.length, 13);
+  assert.equal(state.students[0].fiap.stage, "EF");
+  assert.equal(state.students[2].fiap.stage, "EM");
+  assert.deepEqual(state.students[0].fiap.causes["2"], [1, 2]);
+  assert.deepEqual(state.students[0].fiap.providences.H, [1, 2]);
+  assert.ok(state.students[0].fiap.finalConcept.includes("fictício"));
+  assert.ok(state.students[0].fiap.observations.includes("fictícia"));
+});
+
+await test("migração antiga sem FIAP e sem configuração cria padrões sem nome antigo fixo", () => {
+  const old = seedFictionalState();
+  delete old.documentConfig;
+  old.schema = 3;
+  for (const student of old.students) delete student.fiap;
+  const migrated = normalizeState(old);
+  assert.equal(migrated.schema, 4);
+  assert.equal(migrated.documentConfig.schoolName, "Escola a definir");
+  assert.equal(migrated.students[0].fiap.stage, "EF");
+  assert.equal(migrated.students[2].fiap.stage, "EM");
+  assert.deepEqual(migrated.students[0].fiap.causes, {});
+  assert.ok(!JSON.stringify(migrated.documentConfig).includes("Milton de Tolosa"));
+});
+
+await test("documento FIAP individual e todos filtra gestão e preserva marcações", () => {
+  const state = seedFictionalState();
+  state.documentConfig.schoolName = "Escola Nova Fictícia";
+  state.documentConfig.tutorName = "Tutor Fictício";
+  const individual = buildDocumentPackage(state, {
+    model: "fiap",
+    scope: "individual",
+    studentId: "aluno-ficticio-1",
+    recipient: "gestao",
+    format: "pdf",
+    throughTerm: 5
+  }, "2026-12-23T16:00:00.000Z");
+  assert.equal(individual.model, "fiap");
+  assert.equal(individual.counts.students, 1);
+  assert.equal(individual.counts.fiap, 1);
+  assert.equal(individual.students[0].fiap.schoolName, "Escola Nova Fictícia");
+  assert.equal(individual.students[0].fiap.subjects.length, 18);
+  assert.equal(individual.students[0].fiap.causeItems.length, 16);
+  assert.equal(individual.students[0].fiap.providenceItems.length, 13);
+  assert.deepEqual(individual.students[0].fiap.causeItems[1].terms, [1, 2]);
+  assert.ok(individual.fileName.includes("_fiap_"));
+  const text = JSON.stringify(individual);
+  assert.ok(!text.includes("(11) 90000-0001"));
+  assert.ok(!text.includes("Rua das Palmeiras"));
+  assert.ok(!text.includes("Interpretação do tutor"));
+  assert.ok(!text.includes("Registro fictício para testar a ferramenta"));
+
+  const all = buildDocumentPackage(state, {
+    model: "fiap",
+    scope: "todos",
+    recipient: "gestao",
+    format: "xlsx",
+    throughTerm: 5
+  }, "2026-12-23T16:05:00.000Z");
+  assert.equal(all.counts.students, 4);
+  assert.equal(all.counts.fiap, 4);
+  assert.equal(all.students.find((student) => student.id === "aluno-ficticio-3").fiap.subjects.length, 21);
+});
+
+await test("alteração FIAP e configuração entram nas novidades da próxima geração", () => {
+  let state = seedFictionalState();
+  const options = { model: "fiap", scope: "individual", studentId: "aluno-ficticio-1", recipient: "gestao", format: "pdf", throughTerm: 5 };
+  const first = buildDocumentPackage(state, options, "2026-12-23T16:10:00.000Z");
+  state = registerDocumentGeneration(state, first).state;
+  state.documentConfig.schoolName = "Escola Confirmada Fictícia";
+  state.documentConfig.updatedAt = "2026-12-23T16:20:00.000Z";
+  state.students[0].fiap.causes["13"] = [3];
+  state.students[0].fiap.providences.F = [3];
+  state.students[0].fiap.observations = "Observação fictícia atualizada.";
+  state.students[0].updatedAt = "2026-12-23T16:20:00.000Z";
+  const second = buildDocumentPackage(state, options, "2026-12-23T16:30:00.000Z");
+  assert.equal(second.version, 2);
+  assert.equal(second.previousVersion, 1);
+  assert.ok(second.changes.changedItems >= 2);
+  assert.ok(second.changes.items.some((item) => item.collection === "config"));
+  assert.ok(second.changes.items.some((item) => item.collection === "students"));
+  assert.equal(second.students[0].fiap.schoolName, "Escola Confirmada Fictícia");
+});
+
+await test("XLSX FIAP tem aba por tutorado, marcações e nota numérica sem vazamento", () => {
+  const state = seedFictionalState();
+  const documentPackage = buildDocumentPackage(state, {
+    model: "fiap",
+    scope: "todos",
+    recipient: "gestao",
+    format: "xlsx",
+    throughTerm: 5
+  }, "2026-12-23T16:40:00.000Z");
+  const bytes = buildDocumentXlsx(documentPackage);
+  const text = new TextDecoder().decode(bytes);
+  for (const expected of [
+    "FIAP 1", "FIAP 2", "FIAP 3", "FIAP 4",
+    "Ficha de Avaliação Individual do Aluno",
+    "Escola a definir",
+    "Ensino Fundamental",
+    "Ensino Médio",
+    "Causas prováveis",
+    "Providências",
+    "Conceito final",
+    "Assinatura do tutor",
+    "Assinatura do responsável",
+    "<v>7.8</v>",
+    ">X<"
+  ]) {
+    assert.ok(text.includes(expected), `XLSX FIAP sem ${expected}`);
+  }
+  assert.ok(!text.includes("Milton de Tolosa"));
+  assert.ok(!text.includes("Rua das Palmeiras"));
+  assert.ok(!text.includes("(11) 90000-0001"));
+  assert.ok(!text.includes("Interpretação do tutor"));
+});
+
+await test("merge e limpeza de ciclo preservam configuração FIAP sem importar histórico", () => {
+  const local = seedFictionalState();
+  const remote = structuredClone(local);
+  remote.documentConfig.schoolName = "Escola Remota Fictícia";
+  const remoteUpdatedAt = new Date(Date.now() + 60_000).toISOString();
+  remote.documentConfig.updatedAt = remoteUpdatedAt;
+  remote.students[0].fiap.causes["13"] = [4];
+  remote.students[0].updatedAt = remoteUpdatedAt;
+  const merged = mergeStates(local, remote);
+  assert.equal(merged.documentConfig.schoolName, "Escola Remota Fictícia");
+  assert.deepEqual(merged.students.find((student) => student.id === "aluno-ficticio-1").fiap.causes["13"], [4]);
+  const clean = cleanedCycleState(merged);
+  assert.equal(clean.documentConfig.schoolName, "Escola Remota Fictícia");
+  assert.equal(clean.students.length, 0);
+  assert.equal(clean.exportHistory.length, 0);
+});
+
+
+await test("HTML da FIAP tem página por tutorado, duas metades e CSS A4 paisagem", async () => {
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const styles = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  const index = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  for (const expected of [
+    'id="docModel"',
+    'value="fiap"',
+    'id="fiapSchoolName"',
+    'id="fiapSubjectsEF"',
+    'id="fiapSubjectsEM"',
+    'id="fiapCausesEditor"',
+    'id="fiapProvidencesEditor"'
+  ]) assert.ok(index.includes(expected), `index sem ${expected}`);
+  for (const expected of [
+    "function fiapPageHtml",
+    "function fiapPdfHtml",
+    "documentPackage.students.map((student) => fiapPageHtml",
+    "fiap-halves",
+    "causeItems.map",
+    "providenceItems.map",
+    "Assinatura do responsável",
+    "5º conceito"
+  ]) assert.ok(app.includes(expected), `app sem ${expected}`);
+  assert.ok(styles.includes("@page fiap-landscape"));
+  assert.ok(styles.includes("size: A4 landscape"));
+  assert.ok(styles.includes("page: fiap-landscape"));
+  assert.ok(styles.includes("break-after: page"));
 });
 
 console.log(`\n${passed} testes passaram.`);

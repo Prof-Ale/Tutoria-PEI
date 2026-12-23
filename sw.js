@@ -1,10 +1,10 @@
-const CACHE_NAME = "tutoria-pei-prototipo-v0.2.3";
+const CACHE_NAME = "tutoria-pei-prototipo-v0.2.4";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=0.2.3",
-  "./app.js?v=0.2.3",
-  "./core.js?v=0.2.3",
+  "./styles.css?v=0.2.4",
+  "./app.js?v=0.2.4",
+  "./core.js?v=0.2.4",
   "./manifest.webmanifest",
   "./icon.svg"
 ];

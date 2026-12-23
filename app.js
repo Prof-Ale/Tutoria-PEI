@@ -2,6 +2,8 @@ import {
   APP_VERSION,
   activeItems,
   buildDaySummary,
+  buildDocumentPackage,
+  buildDocumentXlsx,
   buildManagementReport,
   cleanedCycleState,
   composeEventDetails,
@@ -9,14 +11,19 @@ import {
   createVault,
   decryptEnvelope,
   eventMatchesSearch,
+  FIAP_CAUSES,
+  FIAP_PROVIDENCES,
   encryptStateWithSession,
   formatDate,
   gradeTrends,
   isValidDriveClientId,
   mergeStates,
+  normalizeDocumentConfig,
   normalizeState,
+  normalizeStudentFiap,
   nowIso,
   recoverVaultEnvelope,
+  registerDocumentGeneration,
   resolveConflict,
   seedFictionalState,
   studentMatchesSearch,
@@ -27,7 +34,7 @@ import {
   unlockVaultEnvelope,
   vaultCode,
   welcomingTemplate
-} from "./core.js?v=0.2.3";
+} from "./core.js?v=0.2.4";
 
 const VAULT_KEY = "tutoriaPeiPrototipoVaultV1";
 const DRIVE_CONFIG_KEY = "tutoriaPeiDriveClientId";
@@ -41,6 +48,7 @@ const viewTitles = {
   tutorados: "Tutorados",
   presenca: "Presença na tutoria",
   registros: "Registros e linha do tempo",
+  documentos: "Documentos de acompanhamento",
   cofre: "Cofre e Drive pessoal"
 };
 
@@ -82,6 +90,9 @@ let driveAccessToken = null;
 let reportStudentId = null;
 let syncInProgress = false;
 let syncGeneration = 0;
+let fiapEditorStudentId = null;
+let fiapEditorDirty = false;
+let fiapConfigDirty = false;
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -208,12 +219,20 @@ function clearSensitiveDom() {
     "#detailContent",
     "#reportPreview",
     "#reportEventOptions",
+    "#docPreview",
+    "#docHistory",
+    "#fiapCausesEditor",
+    "#fiapProvidencesEditor",
     "#printArea"
   ].forEach((selector) => {
     const element = $(selector);
     if (element) element.innerHTML = "";
   });
-  ["#studentSearch", "#eventSearch", "#daySummaryText"].forEach((selector) => {
+  [
+    "#studentSearch", "#eventSearch", "#daySummaryText",
+    "#fiapSchoolName", "#fiapTutorName", "#fiapSubjectsEF", "#fiapSubjectsEM",
+    "#fiapNumber", "#fiapFinalConcept", "#fiapObservations"
+  ].forEach((selector) => {
     const element = $(selector);
     if (element) element.value = "";
   });
@@ -226,6 +245,15 @@ function clearSensitiveDom() {
   $("#toast").textContent = "";
   $("#toast").classList.remove("show");
   setDriveMessage("");
+  const docMessage = $("#docMessage");
+  if (docMessage) docMessage.textContent = "";
+  ["#fiapConfigMessage", "#fiapMessage"].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.textContent = "";
+  });
+  fiapEditorStudentId = null;
+  fiapEditorDirty = false;
+  fiapConfigDirty = false;
   const archiveMessage = $("#archiveMessage");
   if (archiveMessage) archiveMessage.textContent = "";
 }
@@ -415,6 +443,8 @@ function renderAll() {
   renderAttendance();
   renderEvents();
   renderStudentSelects();
+  renderFiapControls();
+  renderDocuments();
   renderVaultInfo();
   renderConflicts();
   renderEndDayButton();
@@ -483,11 +513,13 @@ function renderStudents() {
         <p class="dream"><strong>Sonho:</strong> ${escapeHtml(student.dream || "Ainda não registrado.")}</p>
         <p><strong>Projeto de Vida:</strong> ${escapeHtml(student.lifeProject || "Ainda não registrado.")}</p>
         <p><strong>Canal da família:</strong> ${escapeHtml(student.guardianPreferredChannel || "não informado")}${student.guardianPhoneUpdatedAt ? ` · telefone atualizado em ${formatDate(student.guardianPhoneUpdatedAt)}` : ""}</p>
+        <p><strong>FIAP:</strong> ${escapeHtml(student.fiap?.stage === "EM" ? "Ensino Médio" : "Ensino Fundamental")}${student.fiap?.number ? ` · número ${escapeHtml(student.fiap.number)}` : ""}</p>
         <p><strong>Último registro:</strong> ${lastEvent ? `${escapeHtml(eventTypeLabels[lastEvent.type] || lastEvent.type)} em ${formatDate(lastEvent.date)}` : "nenhum registro ainda"}</p>
         <div class="student-actions">
           <button class="button primary small" type="button" data-open-student="${escapeHtml(student.id)}">Abrir ficha</button>
           <button class="button secondary small" type="button" data-edit-student="${escapeHtml(student.id)}">Editar</button>
           <button class="button secondary small" type="button" data-new-event-for="${escapeHtml(student.id)}">Novo registro</button>
+          <button class="button ghost small" type="button" data-edit-fiap="${escapeHtml(student.id)}">Editar FIAP</button>
           <button class="button ghost small" type="button" data-management-summary="${escapeHtml(student.id)}">Resumo para gestão</button>
         </div>
       </article>
@@ -579,6 +611,12 @@ function renderStudentSelects() {
   const options = students().map((student) => `<option value="${escapeHtml(student.id)}">${escapeHtml(student.name)} · ${escapeHtml(student.className)}</option>`).join("");
   $("#eventStudent").innerHTML = options;
   $("#gradeStudent").innerHTML = options;
+  const docStudent = $("#docStudent");
+  if (docStudent) {
+    const current = docStudent.value;
+    docStudent.innerHTML = options;
+    if (students().some((student) => student.id === current)) docStudent.value = current;
+  }
 }
 
 function renderVaultInfo() {
@@ -609,6 +647,8 @@ function openStudentForm(student = null) {
   $("#studentId").value = student?.id || "";
   $("#studentName").value = student?.name || "";
   $("#studentClass").value = student?.className || "";
+  $("#studentFiapStage").value = student?.fiap?.stage || "EF";
+  $("#studentFiapNumber").value = student?.fiap?.number || "";
   $("#studentBirthDate").value = student?.birthDate || "";
   $("#guardianName").value = student?.guardianName || "";
   $("#guardianRelation").value = student?.guardianRelation || "";
@@ -654,6 +694,11 @@ async function saveStudent(event) {
     protagonism: $("#studentProtagonism").value.trim(),
     carePlan: $("#studentCarePlan").value.trim(),
     notes: $("#studentNotes").value.trim(),
+    fiap: normalizeStudentFiap({
+      ...(existing?.fiap || {}),
+      stage: $("#studentFiapStage").value,
+      number: $("#studentFiapNumber").value.trim()
+    }, { className: $("#studentClass").value.trim() }),
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     deletedAt: null
@@ -824,6 +869,7 @@ function openStudentDetail(studentId, { keepOpen = false } = {}) {
       <button class="button primary small" type="button" data-edit-student="${escapeHtml(student.id)}">Editar ficha</button>
       <button class="button secondary small" type="button" data-new-event-for="${escapeHtml(student.id)}">Novo registro</button>
       <button class="button secondary small" type="button" data-new-grade-for="${escapeHtml(student.id)}">Nota e frequência</button>
+      <button class="button ghost small" type="button" data-edit-fiap="${escapeHtml(student.id)}">Editar FIAP</button>
       <button class="button ghost small" type="button" data-management-summary="${escapeHtml(student.id)}">Resumo para gestão</button>
     </div>
     <div class="detail-grid">
@@ -837,6 +883,7 @@ function openStudentDetail(studentId, { keepOpen = false } = {}) {
       ${detailBox("Plano de cuidado", student.carePlan)}
       ${detailBox("Observações restritas", student.notes)}
       ${detailBox("Nascimento", student.birthDate ? formatDate(student.birthDate) : "Não registrado")}
+      ${detailBox("FIAP", `${student.fiap?.stage === "EM" ? "Ensino Médio" : "Ensino Fundamental"} · número ${student.fiap?.number || "não informado"}\nConceito final: ${student.fiap?.finalConcept || "não registrado"}\nObservações: ${student.fiap?.observations || "não registradas"}`)}
     </div>
     <section class="detail-section">
       <h4>Notas, frequência e tendência por componente</h4>
@@ -967,6 +1014,462 @@ function printSelectedReport() {
   $("#printArea").innerHTML = reportHtml(report);
   window.print();
 }
+
+
+function fiapMarksEditorHtml(kind, items, marks) {
+  return items.map((text, index) => {
+    const code = kind === "causes" ? String(index + 1) : String.fromCharCode(65 + index);
+    const selected = marks?.[code] || [];
+    return `
+      <fieldset class="fiap-mark-row">
+        <legend><strong>${escapeHtml(code)}.</strong> ${escapeHtml(text)}</legend>
+        <div class="fiap-term-checks" aria-label="Bimestres marcados para o item ${escapeHtml(code)}">
+          ${[1, 2, 3, 4].map((term) => `
+            <label><input type="checkbox" data-fiap-${kind}="${escapeHtml(code)}" data-fiap-term="${term}" ${selected.includes(term) ? "checked" : ""}> ${term}ºB</label>
+          `).join("")}
+        </div>
+      </fieldset>
+    `;
+  }).join("");
+}
+
+function populateFiapEditor(student) {
+  if (!student) return;
+  const fiap = normalizeStudentFiap(student.fiap, student);
+  fiapEditorStudentId = student.id;
+  fiapEditorDirty = false;
+  $("#fiapStudent").value = student.id;
+  $("#fiapStage").value = fiap.stage;
+  $("#fiapNumber").value = fiap.number;
+  $("#fiapFinalConcept").value = fiap.finalConcept;
+  $("#fiapObservations").value = fiap.observations;
+  $("#fiapCausesEditor").innerHTML = fiapMarksEditorHtml("causes", FIAP_CAUSES, fiap.causes);
+  $("#fiapProvidencesEditor").innerHTML = fiapMarksEditorHtml("providences", FIAP_PROVIDENCES, fiap.providences);
+}
+
+function renderFiapControls() {
+  if (!state || !$("#fiapStudent")) return;
+  const config = normalizeDocumentConfig(state.documentConfig);
+  if (!fiapConfigDirty) {
+    $("#fiapSchoolName").value = config.schoolName;
+    $("#fiapTutorName").value = config.tutorName;
+    $("#fiapSubjectsEF").value = config.subjectsEF.join("\n");
+    $("#fiapSubjectsEM").value = config.subjectsEM.join("\n");
+  }
+  const current = $("#fiapStudent").value || fiapEditorStudentId;
+  $("#fiapStudent").innerHTML = students().map((student) =>
+    `<option value="${escapeHtml(student.id)}">${escapeHtml(student.name)} · ${escapeHtml(student.className)}</option>`
+  ).join("");
+  const selected = students().find((student) => student.id === current) || students()[0];
+  if (!selected) return;
+  $("#fiapStudent").value = selected.id;
+  if (fiapEditorStudentId !== selected.id || !fiapEditorDirty) populateFiapEditor(selected);
+}
+
+function collectFiapMarks(kind) {
+  const marks = {};
+  $$(`[data-fiap-${kind}]:checked`).forEach((input) => {
+    const code = input.dataset[`fiap${kind === "causes" ? "Causes" : "Providences"}`];
+    if (!marks[code]) marks[code] = [];
+    marks[code].push(Number(input.dataset.fiapTerm));
+  });
+  return marks;
+}
+
+async function saveFiapConfig() {
+  if (!state) return;
+  state.documentConfig = normalizeDocumentConfig({
+    schoolName: $("#fiapSchoolName").value,
+    tutorName: $("#fiapTutorName").value,
+    subjectsEF: $("#fiapSubjectsEF").value,
+    subjectsEM: $("#fiapSubjectsEM").value,
+    updatedAt: nowIso()
+  });
+  fiapConfigDirty = false;
+  await persistState();
+  renderAll();
+  $("#fiapConfigMessage").textContent = "Configuração da FIAP salva no cofre cifrado.";
+  showToast("Configuração da FIAP salva.");
+}
+
+async function saveFiap() {
+  if (!state) return;
+  const student = studentById($("#fiapStudent").value);
+  if (!student) return;
+  student.fiap = normalizeStudentFiap({
+    stage: $("#fiapStage").value,
+    number: $("#fiapNumber").value,
+    finalConcept: $("#fiapFinalConcept").value,
+    observations: $("#fiapObservations").value,
+    causes: collectFiapMarks("causes"),
+    providences: collectFiapMarks("providences")
+  }, student);
+  student.updatedAt = nowIso();
+  fiapEditorDirty = false;
+  await persistState();
+  renderAll();
+  $("#fiapMessage").textContent = `FIAP de ${student.name} salva no cofre cifrado.`;
+  showToast("FIAP salva no cofre.");
+}
+
+function openFiapEditor(studentId) {
+  const student = studentById(studentId);
+  if (!student) return;
+  $("#detailDialog").close();
+  switchView("documentos");
+  populateFiapEditor(student);
+  $("#fiapEditorTitle").scrollIntoView({ behavior: "smooth", block: "start" });
+  $("#fiapStage").focus();
+}
+
+function documentOptionsFromControls() {
+  const blocks = {};
+  $$("[data-doc-block]").forEach((input) => {
+    blocks[input.dataset.docBlock] = input.checked;
+  });
+  return {
+    model: $("#docModel").value,
+    scope: $("#docScope").value,
+    studentId: $("#docStudent").value,
+    format: $("#docFormat").value,
+    recipient: $("#docRecipient").value,
+    throughTerm: Number($("#docThroughTerm").value),
+    blocks,
+    includeGuardianPhone: Boolean(blocks.guardian && $("#docGuardianPhone").checked)
+  };
+}
+
+function documentTermLabel(throughTerm) {
+  return throughTerm === 5 ? "ano completo, com 5º conceito" : `até o ${throughTerm}º bimestre`;
+}
+
+function documentChangesText(changes) {
+  if (changes.isInitial) return `Primeira geração deste recorte, com ${changes.newItems} itens incluídos.`;
+  const parts = [];
+  if (changes.newItems) parts.push(`${changes.newItems} itens novos`);
+  if (changes.changedItems) parts.push(`${changes.changedItems} itens alterados`);
+  if (changes.removedItems) parts.push(`${changes.removedItems} itens removidos do recorte`);
+  return parts.length ? `${parts.join(", ")} desde a versão anterior comparável.` : "Nenhuma novidade desde a versão anterior comparável.";
+}
+
+function renderDocuments() {
+  if (!state || !$("#docPreview")) return;
+  const currentStudent = $("#docStudent").value;
+  $("#docStudent").innerHTML = students().map((student) =>
+    `<option value="${escapeHtml(student.id)}">${escapeHtml(student.name)} · ${escapeHtml(student.className)}</option>`
+  ).join("");
+  if (students().some((student) => student.id === currentStudent)) $("#docStudent").value = currentStudent;
+  $("#docStudent").disabled = $("#docScope").value !== "individual";
+  const isFiapModel = $("#docModel").value === "fiap";
+  $$("[data-doc-block]").forEach((input) => { input.disabled = isFiapModel; });
+  $("#docGuardianPhone").disabled = isFiapModel || !document.querySelector('[data-doc-block="guardian"]').checked;
+  if ($("#docGuardianPhone").disabled) $("#docGuardianPhone").checked = false;
+  $("#generateDocumentButton").textContent = $("#docFormat").value === "xlsx"
+    ? "Gerar planilha XLSX"
+    : "Gerar PDF e abrir impressão";
+  try {
+    const documentPackage = buildDocumentPackage(state, documentOptionsFromControls());
+    const recipient = documentPackage.recipient === "tutor" ? "Tutor, versão de trabalho" : "Gestão, versão filtrada";
+    const scope = documentPackage.scope === "individual"
+      ? `Individual: ${documentPackage.students[0].name}`
+      : "Todos os tutorados";
+    const model = documentPackage.model === "fiap" ? "FIAP A4 paisagem" : "Acompanhamento acumulativo";
+    $("#docPreview").innerHTML = `
+      <div class="document-version-card">
+        <span>Próxima versão</span>
+        <strong>v${escapeHtml(documentPackage.version)}</strong>
+        <small>${documentPackage.previousVersion ? `Anterior comparável: v${escapeHtml(documentPackage.previousVersion)}` : "Sem geração anterior deste recorte"}</small>
+      </div>
+      <dl class="definition-list">
+        <div><dt>Modelo</dt><dd>${escapeHtml(model)}</dd></div>
+        <div><dt>Escola</dt><dd>${escapeHtml(documentPackage.documentConfig.schoolName)}</dd></div>
+        <div><dt>Tutor</dt><dd>${escapeHtml(documentPackage.documentConfig.tutorName)}</dd></div>
+        <div><dt>Escopo</dt><dd>${escapeHtml(scope)}</dd></div>
+        <div><dt>Destinatário</dt><dd>${escapeHtml(recipient)}</dd></div>
+        <div><dt>Notas</dt><dd>${escapeHtml(documentTermLabel(documentPackage.throughTerm))}</dd></div>
+        <div><dt>Arquivo</dt><dd>${escapeHtml(documentPackage.fileName)}</dd></div>
+      </dl>
+      <div class="document-counts">
+        <span><strong>${escapeHtml(documentPackage.counts.students)}</strong> tutorados</span>
+        <span><strong>${escapeHtml(documentPackage.counts.attendance)}</strong> presenças</span>
+        <span><strong>${escapeHtml(documentPackage.counts.grades)}</strong> notas e conceitos</span>
+        <span><strong>${escapeHtml(documentPackage.counts.events)}</strong> registros</span>
+        <span><strong>${escapeHtml(documentPackage.counts.collective)}</strong> FE 2</span>
+        <span><strong>${escapeHtml(documentPackage.counts.openActions)}</strong> ações em aberto</span>
+        <span><strong>${escapeHtml(documentPackage.counts.fiap)}</strong> FIAP</span>
+        <span><strong>${escapeHtml(documentPackage.counts.fiapMarks)}</strong> marcações FIAP</span>
+      </div>
+      <p><strong>Novidades:</strong> ${escapeHtml(documentChangesText(documentPackage.changes))}</p>
+      <p class="document-warning">${documentPackage.recipient === "gestao"
+        ? "Arquivo legível e filtrado para a gestão. Confira a prévia antes de compartilhar. Endereço, restritos, observações, leitura do tutor e details legado ficam fora. Telefone só entra com opt-in."
+        : "Arquivo legível de trabalho do tutor. Os blocos selecionados podem conter endereço, observações, registros restritos e leitura do tutor. Guarde com o mesmo cuidado do cofre."}</p>
+    `;
+  } catch (error) {
+    $("#docPreview").innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+  }
+  const history = [...(state.exportHistory || [])].reverse().slice(0, 12);
+  $("#docHistory").innerHTML = history.length ? history.map((generation) => `
+    <article class="document-history-item">
+      <strong>v${escapeHtml(generation.version)} · ${generation.model === "fiap" ? "FIAP" : "Acompanhamento"} · ${generation.format === "xlsx" ? "XLSX" : "PDF"} · ${generation.recipient === "tutor" ? "Tutor" : "Gestão"}</strong>
+      <span>${escapeHtml(new Date(generation.generatedAt).toLocaleString("pt-BR"))} · ${generation.scope === "individual" ? escapeHtml(generation.studentName || "Individual") : "Todos"} · ${escapeHtml(documentTermLabel(generation.throughTerm))}</span>
+      <small>${escapeHtml(generation.fileName || "")}${generation.previousVersion ? ` · anterior comparável v${escapeHtml(generation.previousVersion)}` : ""}</small>
+    </article>
+  `).join("") : `<div class="empty-state">Nenhuma geração registrada ainda. A primeira será a v1.</div>`;
+}
+
+function documentEventHtml(event, { collective = false } = {}) {
+  return `
+    <article class="document-event">
+      <h4>${escapeHtml(event.title || "Registro sem título")} · ${formatDate(event.date)}</h4>
+      <p class="document-meta">${escapeHtml(eventTypeLabels[event.type] || event.type)} · ${escapeHtml(statusLabels[event.status] || event.status || "sem situação")}${collective && event.studentName ? ` · relacionado a ${escapeHtml(event.studentName)}` : ""}</p>
+      ${event.fact ? `<p><strong>Fato observado:</strong> ${escapeHtml(event.fact)}</p>` : ""}
+      ${event.report ? `<p><strong>Relato:</strong> ${escapeHtml(event.report)}</p>` : ""}
+      ${event.tutorReading ? `<p><strong>Leitura do tutor, interpretação:</strong> ${escapeHtml(event.tutorReading)}</p>` : ""}
+      ${event.nextStep ? `<p><strong>Próximo passo ou combinado:</strong> ${escapeHtml(event.nextStep)}</p>` : ""}
+      ${event.legacyDetails ? `<p><strong>Detalhe legado, somente tutor:</strong> ${escapeHtml(event.legacyDetails)}</p>` : ""}
+      ${event.dueDate ? `<p><strong>Prazo ou retorno:</strong> ${formatDate(event.dueDate)}</p>` : ""}
+    </article>
+  `;
+}
+
+function documentGradesHtml(student) {
+  if (!student.gradeMatrix.length) return `<p>Nenhuma nota ou conceito no período selecionado.</p>`;
+  const trends = student.acompanhamento?.trends || [];
+  return `
+    <div class="document-table-wrap">
+      <table class="document-table">
+        <thead><tr><th>Componente</th><th>1º bim.</th><th>2º bim.</th><th>3º bim.</th><th>4º bim.</th><th>5º conceito</th><th>Faltas</th></tr></thead>
+        <tbody>${student.gradeMatrix.map((row) => `
+          <tr>
+            <th>${escapeHtml(row.subject)}</th>
+            ${[1, 2, 3, 4, 5].map((term) => `<td>${row.terms[term] === null ? "-" : escapeHtml(Number(row.terms[term]).toLocaleString("pt-BR"))}</td>`).join("")}
+            <td>${[1, 2, 3, 4, 5].map((term) => row.absences[term] === null ? "-" : escapeHtml(row.absences[term])).join(" · ")}</td>
+          </tr>
+        `).join("")}</tbody>
+      </table>
+    </div>
+    ${trends.length ? `<p><strong>Tendência entre bimestres vizinhos:</strong> ${trends.map((trend) => `${escapeHtml(trend.subject)} ${escapeHtml(trend.label.toLowerCase())} de ${escapeHtml(trend.previousTerm)} para ${escapeHtml(trend.currentTerm)}`).join("; ")}. O 5º conceito não entra nessa comparação.</p>` : ""}
+  `;
+}
+
+function documentStudentHtml(student, documentPackage) {
+  const guardian = student.guardian ? `
+    <h3>Responsável e contato</h3>
+    <p><strong>${escapeHtml(student.guardian.name || "Não informado")}</strong>${student.guardian.relation ? ` (${escapeHtml(student.guardian.relation)})` : ""}</p>
+    <p>Canal que mais funciona: ${escapeHtml(student.guardian.preferredChannel || "não informado")}</p>
+    ${student.guardian.phone ? `<p>Telefone: ${escapeHtml(student.guardian.phone)}${student.guardian.phoneUpdatedAt ? `, atualizado em ${formatDate(student.guardian.phoneUpdatedAt)}` : ""}</p>` : ""}
+    ${student.guardian.email ? `<p>E-mail: ${escapeHtml(student.guardian.email)}</p>` : ""}
+    ${student.guardian.emergencyContact ? `<p>Emergência: ${escapeHtml(student.guardian.emergencyContact)}</p>` : ""}
+  ` : "";
+  const fe1 = student.fe1 ? `
+    <h3>FE 1: ficha individual</h3>
+    <dl class="document-definition">
+      <div><dt>Sonho</dt><dd>${escapeHtml(student.fe1.dream || "Não registrado.")}</dd></div>
+      <div><dt>Projeto de Vida</dt><dd>${escapeHtml(student.fe1.lifeProject || "Não registrado.")}</dd></div>
+      <div><dt>Virtudes e habilidades</dt><dd>${escapeHtml(student.fe1.strengths || "Não registrado.")}</dd></div>
+      <div><dt>Pontos de atenção</dt><dd>${escapeHtml(student.fe1.attentionPoints || "Não registrado.")}</dd></div>
+      <div><dt>Protagonismo Juvenil</dt><dd>${escapeHtml(student.fe1.protagonism || "Não registrado.")}</dd></div>
+      <div><dt>Plano de cuidado</dt><dd>${escapeHtml(student.fe1.carePlan || "Não registrado.")}</dd></div>
+      ${student.fe1.birthDate ? `<div><dt>Nascimento</dt><dd>${formatDate(student.fe1.birthDate)}</dd></div>` : ""}
+      ${student.fe1.address ? `<div><dt>Endereço restrito</dt><dd>${escapeHtml(student.fe1.address)}</dd></div>` : ""}
+      ${student.fe1.notes ? `<div><dt>Observações restritas</dt><dd>${escapeHtml(student.fe1.notes)}</dd></div>` : ""}
+    </dl>
+  ` : "";
+  const acompanhamento = student.acompanhamento ? `
+    <h3>Acompanhamento</h3>
+    <p>Presença na tutoria: ${escapeHtml(student.acompanhamento.attendanceCounts.presente)} presentes, ${escapeHtml(student.acompanhamento.attendanceCounts.falta)} faltas e ${escapeHtml(student.acompanhamento.attendanceCounts.justificada)} justificadas. Registros positivos permitidos: ${escapeHtml(student.acompanhamento.positives)}.</p>
+    ${student.acompanhamento.openActions.length ? `
+      <h4>Ações e combinados em aberto</h4>
+      ${student.acompanhamento.openActions.map((event) => documentEventHtml(event)).join("")}
+    ` : `<p>Nenhuma ação permitida em aberto neste recorte.</p>`}
+  ` : "";
+  const attendance = documentPackage.blocks.attendance ? `
+    <h3>Frequência na tutoria</h3>
+    ${student.attendance.length ? `<ul>${student.attendance.map((item) => `<li>${formatDate(item.date)}: ${escapeHtml(statusLabels[item.status] || item.status || "sem marca")}${item.note ? `, ${escapeHtml(item.note)}` : ""}</li>`).join("")}</ul>` : `<p>Nenhuma presença registrada.</p>`}
+  ` : "";
+  const grades = documentPackage.blocks.grades ? `
+    <h3>Notas dos bimestres e 5º conceito</h3>
+    ${documentGradesHtml(student)}
+  ` : "";
+  const events = documentPackage.blocks.events ? `
+    <h3>Registros ${documentPackage.recipient === "gestao" ? "compartilháveis" : "do tutor"}</h3>
+    ${student.events.length ? student.events.map((event) => documentEventHtml(event)).join("") : `<p>Nenhum registro permitido neste recorte.</p>`}
+  ` : "";
+  return `
+    <section class="document-student">
+      <h2>${escapeHtml(student.name)} · ${escapeHtml(student.className)}</h2>
+      ${guardian}${fe1}${acompanhamento}${attendance}${grades}${events}
+    </section>
+  `;
+}
+
+
+function fiapMarkCell(item, term) {
+  return item.terms.includes(term) ? "X" : "";
+}
+
+function fiapPageHtml(student, documentPackage) {
+  const fiap = student.fiap;
+  if (!fiap) return "";
+  return `
+    <section class="fiap-page" aria-label="FIAP de ${escapeHtml(student.name)}">
+      <header class="fiap-header">
+        <div>
+          <p class="fiap-school">${escapeHtml(fiap.schoolName)}</p>
+          <h1>FIAP: Ficha de Avaliação Individual do Aluno</h1>
+        </div>
+        <div class="fiap-stage">${escapeHtml(fiap.stageLabel)}</div>
+      </header>
+      <div class="fiap-identification">
+        <span><strong>Estudante:</strong> ${escapeHtml(student.name)}</span>
+        <span><strong>Turma/série:</strong> ${escapeHtml(student.className)}</span>
+        <span><strong>Número:</strong> ${escapeHtml(fiap.number || "-")}</span>
+        <span><strong>Tutor:</strong> ${escapeHtml(fiap.tutorName)}</span>
+      </div>
+      <div class="fiap-halves">
+        <section class="fiap-left">
+          <table class="fiap-table fiap-grades">
+            <thead><tr><th>Disciplina</th><th>1ºB</th><th>2ºB</th><th>3ºB</th><th>4ºB</th><th class="fiap-final-column">5º conceito</th></tr></thead>
+            <tbody>${fiap.subjects.map((row) => `
+              <tr>
+                <th>${escapeHtml(row.subject)}</th>
+                ${[1, 2, 3, 4].map((term) => `<td>${row.terms[term] === null ? "" : escapeHtml(Number(row.terms[term]).toLocaleString("pt-BR"))}</td>`).join("")}
+                <td class="fiap-final-column">${row.terms[5] === null ? "" : escapeHtml(Number(row.terms[5]).toLocaleString("pt-BR"))}</td>
+              </tr>
+            `).join("")}</tbody>
+          </table>
+          <div class="fiap-final-concept"><strong>Conceito final:</strong> ${escapeHtml(fiap.finalConcept || "")}</div>
+          <div class="fiap-observations"><strong>Observações:</strong> ${escapeHtml(fiap.observations || "")}</div>
+          <div class="fiap-signatures">
+            <span>Assinatura do tutor</span>
+            <span>Assinatura do responsável</span>
+          </div>
+        </section>
+        <section class="fiap-right">
+          <table class="fiap-table fiap-marks">
+            <thead><tr><th>Causas prováveis</th><th>1ºB</th><th>2ºB</th><th>3ºB</th><th>4ºB</th></tr></thead>
+            <tbody>${fiap.causeItems.map((item) => `
+              <tr><th><strong>${escapeHtml(item.code)}.</strong> ${escapeHtml(item.text)}</th>${[1, 2, 3, 4].map((term) => `<td>${fiapMarkCell(item, term)}</td>`).join("")}</tr>
+            `).join("")}</tbody>
+          </table>
+          <table class="fiap-table fiap-marks">
+            <thead><tr><th>Providências</th><th>1ºB</th><th>2ºB</th><th>3ºB</th><th>4ºB</th></tr></thead>
+            <tbody>${fiap.providenceItems.map((item) => `
+              <tr><th><strong>${escapeHtml(item.code)}.</strong> ${escapeHtml(item.text)}</th>${[1, 2, 3, 4].map((term) => `<td>${fiapMarkCell(item, term)}</td>`).join("")}</tr>
+            `).join("")}</tbody>
+          </table>
+        </section>
+      </div>
+      <footer class="fiap-footer">Tutoria PEI v${escapeHtml(APP_VERSION)} · geração v${escapeHtml(documentPackage.version)} · ${escapeHtml(documentPackage.fileName)} · dados fictícios neste protótipo</footer>
+    </section>
+  `;
+}
+
+function fiapPdfHtml(documentPackage) {
+  return `<article class="fiap-print">${documentPackage.students.map((student) => fiapPageHtml(student, documentPackage)).join("")}</article>`;
+}
+
+function documentPdfHtml(documentPackage) {
+  if (documentPackage.model === "fiap") return fiapPdfHtml(documentPackage);
+  const recipient = documentPackage.recipient === "tutor" ? "Tutor, versão de trabalho" : "Gestão escolar, versão filtrada";
+  const scope = documentPackage.scope === "individual"
+    ? `Individual: ${documentPackage.students[0].name}`
+    : "Todos os tutorados";
+  const summary = documentPackage.scope === "todos" ? `
+    <section class="document-summary">
+      <h2>Resumo geral</h2>
+      <p>Turmas: ${escapeHtml(documentPackage.summary.classes.join(", ") || "não informadas")}.</p>
+      <p>${escapeHtml(documentPackage.counts.students)} tutorados, ${escapeHtml(documentPackage.counts.openActions)} ações em aberto, ${escapeHtml(documentPackage.summary.attendancePresent)} presenças, ${escapeHtml(documentPackage.summary.attendanceAbsent)} faltas e ${escapeHtml(documentPackage.summary.attendanceJustified)} justificadas na tutoria.</p>
+      <div class="document-table-wrap">
+        <table class="document-table">
+          <thead><tr><th>Tutorado</th><th>Turma</th><th>Presenças</th><th>Faltas</th><th>Ações abertas</th></tr></thead>
+          <tbody>${documentPackage.students.map((student) => `
+            <tr><th>${escapeHtml(student.name)}</th><td>${escapeHtml(student.className)}</td><td>${escapeHtml(student.acompanhamento?.attendanceCounts.presente ?? "-")}</td><td>${escapeHtml(student.acompanhamento?.attendanceCounts.falta ?? "-")}</td><td>${escapeHtml(student.acompanhamento?.openActions.length ?? "-")}</td></tr>
+          `).join("")}</tbody>
+        </table>
+      </div>
+    </section>
+  ` : "";
+  const collective = documentPackage.blocks.collective ? `
+    <section class="document-collective">
+      <h2>FE 2: tutoria coletiva</h2>
+      ${documentPackage.collective.length
+        ? documentPackage.collective.map((event) => documentEventHtml(event, { collective: true })).join("")
+        : `<p>Nenhum registro coletivo permitido neste recorte.</p>`}
+    </section>
+  ` : "";
+  return `
+    <article class="document-print">
+      <header class="document-cover">
+        <p class="document-eyebrow">Tutoria PEI · documento de acompanhamento</p>
+        <h1>${documentPackage.scope === "individual" ? escapeHtml(documentPackage.students[0].name) : "Acompanhamento dos tutorados"}</h1>
+        <dl class="document-definition">
+          <div><dt>Versão da geração</dt><dd>v${escapeHtml(documentPackage.version)}</dd></div>
+          <div><dt>Gerado em</dt><dd>${escapeHtml(new Date(documentPackage.generatedAt).toLocaleString("pt-BR"))}</dd></div>
+          <div><dt>Escopo</dt><dd>${escapeHtml(scope)}</dd></div>
+          <div><dt>Destinatário</dt><dd>${escapeHtml(recipient)}</dd></div>
+          <div><dt>Notas</dt><dd>${escapeHtml(documentTermLabel(documentPackage.throughTerm))}</dd></div>
+          <div><dt>Versão anterior comparável</dt><dd>${documentPackage.previousVersion ? `v${escapeHtml(documentPackage.previousVersion)}` : "nenhuma, primeira geração deste recorte"}</dd></div>
+        </dl>
+        <p><strong>Novidades:</strong> ${escapeHtml(documentChangesText(documentPackage.changes))}</p>
+        <p class="confidential">${documentPackage.recipient === "gestao"
+          ? "Documento selecionado pelo tutor para comunicação com a gestão escolar. Não contém base completa, endereço, registros restritos, observações do tutor, leitura do tutor nem details legado. Telefone só entra com opt-in separado."
+          : "Versão de trabalho do tutor. Pode conter informações completas dos blocos selecionados, inclusive restritas. Guarde com o mesmo cuidado do cofre."} Protótipo com dados fictícios. Ferramenta pessoal do tutor, não é documento oficial da SEDUC.</p>
+      </header>
+      ${summary}
+      ${documentPackage.students.map((student) => documentStudentHtml(student, documentPackage)).join("")}
+      ${collective}
+      ${documentPackage.blocks.fiap ? documentPackage.students.map((student) => fiapPageHtml(student, documentPackage)).join("") : ""}
+      <footer class="document-footer">Tutoria PEI v${escapeHtml(APP_VERSION)} · geração v${escapeHtml(documentPackage.version)} · ${escapeHtml(documentPackage.fileName)}</footer>
+    </article>
+  `;
+}
+
+function downloadBytes(bytes, filename, type) {
+  const blob = new Blob([bytes], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function generateDocument() {
+  if (!state) return;
+  const button = $("#generateDocumentButton");
+  button.disabled = true;
+  $("#docMessage").textContent = "Gerando e registrando a nova versão no cofre...";
+  try {
+    const documentPackage = buildDocumentPackage(state, documentOptionsFromControls());
+    const registered = registerDocumentGeneration(state, documentPackage);
+    state = registered.state;
+    await persistState();
+    if (documentPackage.format === "xlsx") {
+      downloadBytes(
+        buildDocumentXlsx(documentPackage),
+        documentPackage.fileName,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      );
+      $("#docMessage").textContent = `Planilha v${documentPackage.version} gerada: ${documentPackage.fileName}. Confira o arquivo antes de compartilhar.`;
+      showToast(`Planilha v${documentPackage.version} gerada.`);
+    } else {
+      $("#printArea").innerHTML = documentPdfHtml(documentPackage);
+      $("#docMessage").textContent = `PDF v${documentPackage.version} preparado. Na janela de impressão, escolha salvar em PDF e confira o nome ${documentPackage.fileName}.`;
+      showToast(`Documento v${documentPackage.version} pronto para imprimir ou salvar em PDF.`);
+      window.setTimeout(() => window.print(), 80);
+    }
+    renderDocuments();
+  } catch (error) {
+    $("#docMessage").textContent = error.message || "Não foi possível gerar o documento.";
+  } finally {
+    button.disabled = false;
+    resetAutoLock();
+  }
+}
+
 
 const conflictCollectionLabels = {
   students: "Ficha do tutorado",
@@ -1520,6 +2023,27 @@ function bindEvents() {
   $("#eventSearch").addEventListener("input", renderEvents);
   $("#reportDialog").addEventListener("change", renderReportPreview);
   $("#printReportButton").addEventListener("click", printSelectedReport);
+  ["#docModel", "#docScope", "#docStudent", "#docFormat", "#docRecipient", "#docThroughTerm", "#docGuardianPhone"].forEach((selector) => {
+    $(selector).addEventListener("change", renderDocuments);
+  });
+  $$("[data-doc-block]").forEach((input) => input.addEventListener("change", renderDocuments));
+  $("#generateDocumentButton").addEventListener("click", generateDocument);
+  $("#saveFiapConfigButton").addEventListener("click", saveFiapConfig);
+  $("#saveFiapButton").addEventListener("click", saveFiap);
+  $("#fiapStudent").addEventListener("change", () => {
+    const student = studentById($("#fiapStudent").value);
+    if (student) populateFiapEditor(student);
+  });
+  ["#fiapSchoolName", "#fiapTutorName", "#fiapSubjectsEF", "#fiapSubjectsEM"].forEach((selector) => {
+    $(selector).addEventListener("input", () => { fiapConfigDirty = true; });
+  });
+  ["#fiapStage", "#fiapNumber", "#fiapFinalConcept", "#fiapObservations"].forEach((selector) => {
+    $(selector).addEventListener("input", () => { fiapEditorDirty = true; });
+    $(selector).addEventListener("change", () => { fiapEditorDirty = true; });
+  });
+  document.addEventListener("change", (event) => {
+    if (event.target.matches?.("[data-fiap-causes], [data-fiap-providences]")) fiapEditorDirty = true;
+  });
   $("#exportBackupButton").addEventListener("click", exportBackup);
   $("#archiveCycleButton").addEventListener("click", archiveCycle);
   $("#archiveSavedCheck").addEventListener("change", renderVaultInfo);
@@ -1575,6 +2099,9 @@ function bindEvents() {
 
     const newGrade = event.target.closest("[data-new-grade-for]");
     if (newGrade) openGradeForm(newGrade.dataset.newGradeFor);
+
+    const editFiap = event.target.closest("[data-edit-fiap]");
+    if (editFiap) openFiapEditor(editFiap.dataset.editFiap);
 
     const summary = event.target.closest("[data-management-summary]");
     if (summary) openManagementSummary(summary.dataset.managementSummary);
