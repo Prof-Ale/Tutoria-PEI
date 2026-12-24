@@ -2064,7 +2064,6 @@ function mergeCollection(localItems = [], remoteItems = [], collection, conflict
     const alreadyRecorded = conflicts.some((conflict) =>
       conflict.collection === collection &&
       conflict.recordId === remote.id &&
-      conflict.keptUpdatedAt === keptUpdatedAt &&
       sameContent(conflict.preservedVersion, preservedVersion)
     );
     if (!alreadyRecorded) {
