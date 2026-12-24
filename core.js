@@ -2059,15 +2059,25 @@ function mergeCollection(localItems = [], remoteItems = [], collection, conflict
     const winner = remoteTime > localTime ? remote : local;
     const loser = winner === remote ? local : remote;
     merged.set(remote.id, structuredClone(winner));
-    conflicts.push({
-      id: uid("conflito"),
-      collection,
-      recordId: remote.id,
-      detectedAt: nowIso(),
-      keptUpdatedAt: winner.updatedAt || winner.createdAt || null,
-      preservedVersion: structuredClone(loser),
-      message: "Versões diferentes do mesmo registro foram encontradas. A mais recente ficou ativa e a outra foi preservada para revisão."
-    });
+    const keptUpdatedAt = winner.updatedAt || winner.createdAt || null;
+    const preservedVersion = structuredClone(loser);
+    const alreadyRecorded = conflicts.some((conflict) =>
+      conflict.collection === collection &&
+      conflict.recordId === remote.id &&
+      conflict.keptUpdatedAt === keptUpdatedAt &&
+      sameContent(conflict.preservedVersion, preservedVersion)
+    );
+    if (!alreadyRecorded) {
+      conflicts.push({
+        id: uid("conflito"),
+        collection,
+        recordId: remote.id,
+        detectedAt: nowIso(),
+        keptUpdatedAt,
+        preservedVersion,
+        message: "Versões diferentes do mesmo registro foram encontradas. A mais recente ficou ativa e a outra foi preservada para revisão."
+      });
+    }
   }
   return [...merged.values()];
 }
