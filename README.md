@@ -4,7 +4,7 @@ Protótipo pessoal do Prof. Alê para acompanhar tutorados do PEI. Esta versão 
 
 Não cadastre aluno real neste protótipo. A base real de 2027 deve começar limpa, em cofre novo, depois da homologação completa.
 
-Estado em 24/12/2026: a v0.2.9 reúne correções de ciclo de vida e rotação de chaves, preservando senha única, unificação explícita, FIAP homologada, navegação móvel, conflito sem duplicação e exclusão lógica da PR #1. A limpeza de ciclo vira época sincronizável, resoluções de conflito ficam registradas, há caminho explícito de rotação após comprometimento com nova chave de dados e nova chave de recuperação, edição fica bloqueada durante a sincronização, outra aba bloqueia esta, o bloqueio limpa também selects e metadados, envelopes são validados antes de derivar chave, cópia antiga do Drive não volta no tempo sem aviso e o documento nasce fechado. A sincronização real nos dois sentidos foi homologada por Alê em 24/12/2026, só com dados fictícios. A v0.2.9 ainda precisa da homologação dele nos aparelhos.
+Estado em 24/12/2026: a v0.2.9 reúne correções de ciclo de vida e rotação de chaves, preservando senha única, unificação explícita, FIAP homologada, navegação móvel, conflito sem duplicação e exclusão lógica da PR #1. A limpeza de ciclo vira época sincronizável, resoluções de conflito ficam registradas, há caminho explícito de rotação após comprometimento com nova chave de dados e nova chave de recuperação, edição fica bloqueada durante a sincronização, outra aba bloqueia esta, o bloqueio limpa também selects e metadados, envelopes são validados antes de derivar chave, cópia antiga do Drive não volta no tempo sem aviso e o documento nasce fechado. A sincronização real nos dois sentidos entre laptop e celular foi confirmada por Alê em 24/12/2026, usando somente dados fictícios. Após os ajustes identificados na homologação, a versão v0.2.9 foi publicada na main; seus workflows de qualidade e de publicação do GitHub Pages concluíram com sucesso. A confirmação manual da sincronização não substitui a validação institucional, a revisão de privacidade nem os testes específicos de rotação de chaves e recuperação.
 
 ## Princípio central herdado da v0.2.3
 
@@ -128,7 +128,7 @@ A suíte v0.2.9 cobre o núcleo anterior e acrescenta regressões para:
 - documento fechado por padrão e estado malformado saneado com quarentena contada;
 - UI de rotação, bloqueio de edição durante sincronização, detecção de outra aba, prazo absoluto, troca de Client ID com confirmação e service worker sem guardar resposta de erro.
 
-A suíte reconciliada tem 64 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
+A suíte reconciliada tem 64 testes. Os testes usam Drive falso e dados fictícios. A sincronização real nos dois sentidos entre laptop e celular foi confirmada manualmente por Alê em 24/12/2026; os testes automatizados continuam sendo uma camada independente de regressão.
 
 ## Documentos acumulativos
 
@@ -197,7 +197,7 @@ No aparelho que deve continuar oficial, por exemplo o laptop, abra o cofre e ent
 
 Registros que só existem na cópia remota não serão mesclados. A identidade, a senha, a chave de dados e a chave de recuperação deste aparelho continuam valendo. Chave errada, múltiplos arquivos, cópia antiga sem recuperação, mudança concorrente insegura ou falha de envio param sem confirmar substituição e preservam o cofre local. Depois da unificação, o outro aparelho deve entrar pelo cofre existente do Drive, sem criar demonstração nem chave nova. Não envie senha nem chave de recuperação no chat.
 
-## Homologação real da sincronização publicada
+## Registro e roteiro de regressão da sincronização real
 
 Faça somente com dados fictícios.
 
