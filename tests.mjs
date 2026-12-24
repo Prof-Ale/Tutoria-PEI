@@ -963,6 +963,22 @@ await test("merge repetido não duplica conflito já preservado entre aparelhos"
   );
 });
 
+await test("merge propaga exclusão lógica entre aparelhos sem ressuscitar tutorado", () => {
+  const local = seedFictionalState();
+  const remote = structuredClone(local);
+  const studentId = local.students[0].id;
+  remote.students[0].deletedAt = "2026-12-24T10:15:00.000Z";
+  remote.students[0].updatedAt = "2026-12-24T10:15:00.000Z";
+
+  const merged = mergeStates(local, remote);
+  const deleted = merged.students.find((student) => student.id === studentId);
+  assert.ok(deleted.deletedAt);
+  assert.equal(activeItems(merged.students).some((student) => student.id === studentId), false);
+
+  const repeated = mergeStates(merged, remote);
+  assert.equal(activeItems(repeated.students).some((student) => student.id === studentId), false);
+});
+
 await test("merge preserva histórico de gerações dos dois aparelhos", () => {
   const base = seedFictionalState();
   const first = buildDocumentPackage(base, { scope: "todos", recipient: "gestao", format: "pdf", throughTerm: 2 }, "2026-12-23T12:00:00.000Z");
