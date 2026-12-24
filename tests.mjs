@@ -1198,7 +1198,7 @@ function remoteVaultFile(envelope, vaultId, id = "arquivo-recuperacao") {
     version: "1",
     modifiedTime: "2026-12-24T16:00:00.000Z",
     size: String(JSON.stringify(envelope).length),
-    appProperties: { app: "tutoria-pei", vaultId, appVersion: "0.2.5" },
+    appProperties: { app: "tutoria-pei", vaultId, appVersion: "0.2.6" },
     envelope: structuredClone(envelope)
   };
 }
@@ -1396,6 +1396,35 @@ await test("UI de recuperação do Drive existe e bloqueio limpa campos sensíve
   ]) assert.ok(app.includes(expected), `app sem ${expected}`);
   assert.ok(styles.includes(".drive-recovery-panel"));
   assert.ok(styles.includes(".drive-recovery-panel[hidden]"));
+});
+
+await test("recuperação mostra senhas, confere ao vivo e validação local não apaga a chave", async () => {
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const index = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  for (const expected of [
+    'id="driveShowPasswords"',
+    'id="lockDriveShowPasswords"',
+    'aria-pressed="false">Mostrar senhas',
+    'id="drivePasswordMatch"',
+    'id="lockDrivePasswordMatch"',
+    "Aguardando confirmação da nova senha."
+  ]) assert.ok(index.includes(expected), `index sem ${expected}`);
+  assert.equal((index.match(/autocomplete="off" autocapitalize="none" spellcheck="false"/g) || []).length, 4);
+  for (const expected of [
+    "function setDriveRecoveryPasswordVisibility",
+    "function updateDriveRecoveryPasswordMatch",
+    "As senhas conferem.",
+    "As senhas ainda não conferem. Use Mostrar senhas",
+    "error.validationField",
+    "Use Mostrar senhas para conferir os dois campos e corrija só a confirmação. A chave foi mantida",
+    'clearDriveRecoveryFields({ clearMessages: false })',
+    'setDriveRecoveryPasswordVisibility("drive", false)',
+    'setDriveRecoveryPasswordVisibility("lockDrive", false)'
+  ]) assert.ok(app.includes(expected), `app sem ${expected}`);
+  const validationCatch = app.slice(app.indexOf('recoveryInput = readDriveRecoveryInput("drive")'), app.indexOf('setDriveMessage("Abrindo login do Google para recuperar'));
+  assert.ok(!validationCatch.includes("clearDriveRecoveryFields"), "validação local não deve limpar a chave");
+  const lockValidationCatch = app.slice(app.indexOf('recoveryInput = readDriveRecoveryInput("lockDrive")'), app.indexOf("if (hasLocalVault())", app.indexOf('recoveryInput = readDriveRecoveryInput("lockDrive")')));
+  assert.ok(!lockValidationCatch.includes("clearDriveRecoveryFields"), "validação local da tela inicial não deve limpar a chave");
 });
 
 console.log(`\n${passed} testes passaram.`);

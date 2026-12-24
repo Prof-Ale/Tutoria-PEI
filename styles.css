@@ -1011,7 +1011,7 @@ input, select, textarea { overflow-wrap: anywhere; }
   .fiap-footer { margin-top: 1.5mm; }
 }
 
-/* v0.2.5: recuperação segura do cofre do Drive */
+/* v0.2.6: recuperação segura do cofre do Drive */
 .drive-recovery-panel {
   display: grid;
   gap: 0.65rem;
@@ -1032,3 +1032,8 @@ input, select, textarea { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .drive-recovery-panel { padding: 0.85rem; }
 }
+
+/* v0.2.6: conferência visível das senhas de recuperação */
+.password-match.is-match { color: var(--success); font-weight: 700; }
+.password-match.is-mismatch { color: #9b2c2c; font-weight: 700; }
+.drive-recovery-panel .button.ghost { min-height: 44px; justify-self: start; }

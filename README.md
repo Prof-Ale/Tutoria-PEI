@@ -1,10 +1,10 @@
-# Tutoria PEI: protótipo v0.2.5
+# Tutoria PEI: protótipo v0.2.6
 
 Protótipo pessoal do Prof. Alê para acompanhar tutorados do PEI. Esta versão usa somente estudantes fictícios e serve para homologação da experiência, do cofre cifrado, do backup e da sincronização entre celular e laptop.
 
 Não cadastre aluno real neste protótipo. A base real de 2027 deve começar limpa, em cofre novo, depois da homologação completa.
 
-Estado em 24/12/2026: a v0.2.5 corrige a recuperação do cofre do Drive quando a senha atual do aparelho não abre a cópia remota e a senha original foi esquecida. Ela preserva a FIAP homologada na v0.2.4 e incorpora a navegação móvel, o conflito sem duplicação e a exclusão lógica sem ressurreição da PR #1. A homologação real da recuperação e da sincronização entre laptop e celular continua pendente.
+Estado em 24/12/2026: a v0.2.6 corrige a interface de recuperação do cofre do Drive após homologação real mostrar confirmação de senha divergente repetida. Os painéis permitem mostrar as senhas, indicam ao vivo se elas conferem e não apagam a chave longa em erro local de digitação. Ela preserva a recuperação pela chave, a FIAP homologada na v0.2.4, a navegação móvel, o conflito sem duplicação e a exclusão lógica sem ressurreição da PR #1. A homologação real da recuperação e da sincronização continua pendente.
 
 ## Princípio central herdado da v0.2.3
 
@@ -22,6 +22,7 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Envelope v2 com chave de dados aleatória envolvida separadamente pela senha e pela chave de recuperação, usando PBKDF2 e AES-GCM. Cofres antigos v0.1 e v0.2 continuam abrindo com senha.
 - Identidade única do cofre no estado, no envelope e nos metadados do arquivo do Drive.
 - Entrada do segundo aparelho pelo cofre existente do Drive, adotando a sessão remota e a mesma chave de recuperação.
+- Painéis de recuperação com Mostrar senhas, indicador ao vivo de conferência e preservação da chave em erro local de confirmação.
 - Recuperação da cópia do Drive com a chave anotada quando a senha original foi esquecida: define nova senha, preserva identidade, chave de dados e chave de recuperação, mescla alterações locais e remotas e só envia depois das conferências de identidade e versão.
 - Sincronização transacional por candidato: em falha, o estado e a sessão locais anteriores são preservados.
 - Proteção contra clique duplo, sincronização simultânea, múltiplos arquivos remotos, conta pareada vazia, identidade diferente e mudança concorrente no Drive.
@@ -51,7 +52,7 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Service worker com navegação buscando rede primeiro e voltando ao cache quando offline. Arquivo único não tenta registrar service worker.
 - Auditoria pré-GitHub local e `.gitignore` para cofres, backups e arquivos de ciclo.
 
-## O que a v0.2.5 ainda não resolve
+## O que a v0.2.6 ainda não resolve
 
 Estes itens continuam para versão futura ou homologação posterior:
 
@@ -76,7 +77,7 @@ node tests.mjs
 node audit-pre-github.mjs .
 ```
 
-A suíte v0.2.5 cobre o núcleo anterior e acrescenta regressões para:
+A suíte v0.2.6 cobre o núcleo anterior e acrescenta regressões para:
 
 - busca por termos, prefixo, ordem e acento;
 - relatório fechado por padrão, telefone opcional e `details` legado bloqueado;
@@ -111,7 +112,7 @@ A suíte v0.2.5 cobre o núcleo anterior e acrescenta regressões para:
 - chave errada, identidade diferente e falha de upload sem enviar nem alterar o estado local;
 - painel de recuperação do Drive e limpeza dos campos sensíveis no bloqueio.
 
-A suíte reconciliada tem 47 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
+A suíte reconciliada tem 48 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
 
 ## Documentos acumulativos
 
@@ -145,8 +146,8 @@ No PDF, cada FIAP ocupa uma página A4 paisagem. Na planilha, cada tutorado ganh
 
 O capitão homologou este roteiro em 23/12/2026 e relatou todos ok: individual, todos, PDF, XLSX, celular e bloqueio. Faça novas conferências somente com dados fictícios.
 
-1. Abra a v0.2.5 local ou o arquivo único e crie ou abra a demonstração fictícia.
-2. Confira a versão v0.2.5 depois de abrir o cofre.
+1. Abra a v0.2.6 local ou o arquivo único e crie ou abra a demonstração fictícia.
+2. Confira a versão v0.2.6 depois de abrir o cofre.
 3. Em Nota e frequência, lance um 5º conceito fictício e confira que ele aparece na ficha sem virar tendência.
 4. Abra Documentos e gere PDF de todos para gestão. Confira capa, versão v1, resumo, FE 1, acompanhamento, frequência, notas com 5º conceito, registros compartilháveis e FE 2.
 5. Gere XLSX de todos para gestão e abra a planilha. Confira as abas e se não há telefone, endereço, restrito ou leitura do tutor.
@@ -176,7 +177,7 @@ Faça somente com dados fictícios.
 
 ### No laptop
 
-1. Abra a v0.2.5 publicada no laptop e confirme a versão visível depois de abrir o cofre.
+1. Abra a v0.2.6 publicada no laptop e confirme a versão visível depois de abrir o cofre.
 2. Abra o cofre fictício existente ou crie a demonstração se este for o primeiro aparelho.
 3. Confira em Cofre e Drive: versão visível, código do cofre e estado de envio.
 4. Crie ou confira o tutorado fictício `Teste Sync Laptop 2212`, turma `TESTE`.
@@ -185,7 +186,7 @@ Faça somente com dados fictícios.
 
 ### No celular
 
-1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.5 depois de abrir o cofre.
+1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.6 depois de abrir o cofre.
 2. Na tela inicial, digite a mesma senha do cofre do laptop.
 3. Cole o mesmo Client ID usado no laptop.
 4. Toque em Entrar com cofre existente do Drive.
@@ -225,7 +226,7 @@ Checklist:
 1. Rodar `node tests.mjs` e `node audit-pre-github.mjs .`. Erro da auditoria bloqueia a publicação.
 2. Conferir que só entram código, documentação, testes e dados fictícios.
 3. Publicar `index.html`, `styles.css`, `app.js`, `core.js`, `manifest.webmanifest`, `icon.svg` e `sw.js` na mesma pasta.
-4. Confirmar cache `tutoria-pei-prototipo-v0.2.5` e arquivos com query `v=0.2.5`.
+4. Confirmar cache `tutoria-pei-prototipo-v0.2.6` e arquivos com query `v=0.2.6`.
 5. Abrir no laptop e no celular, confirmar versão visível e código do cofre.
 6. Repetir marcador ida e volta somente com dados fictícios.
 7. Só depois da homologação completa criar o cofre real limpo de 2027.

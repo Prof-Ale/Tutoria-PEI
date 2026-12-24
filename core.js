@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.2.5";
+export const APP_VERSION = "0.2.6";
 
 export const FIAP_SUBJECTS_EF = [
   "Arte", "Ciências", "Educação Financeira", "Educação Física", "Eletivas",

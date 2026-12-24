@@ -8,7 +8,7 @@
   <title>Tutoria PEI: protótipo</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=0.2.5">
+  <link rel="stylesheet" href="styles.css?v=0.2.6">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -42,9 +42,11 @@
             <label for="lockDriveRecoveryKey">Chave de recuperação</label>
             <input id="lockDriveRecoveryKey" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
             <label for="lockDriveNewPassword">Nova senha do cofre</label>
-            <input id="lockDriveNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
+            <input id="lockDriveNewPassword" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
             <label for="lockDriveNewPasswordConfirm">Confirmar nova senha</label>
-            <input id="lockDriveNewPasswordConfirm" type="password" autocomplete="new-password" minlength="8" placeholder="Repita a nova senha">
+            <input id="lockDriveNewPasswordConfirm" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="8" placeholder="Repita a nova senha">
+            <button id="lockDriveShowPasswords" class="button ghost" type="button" aria-pressed="false">Mostrar senhas</button>
+            <p id="lockDrivePasswordMatch" class="field-help password-match" role="status" aria-live="polite">Aguardando confirmação da nova senha.</p>
             <button id="enterDriveRecoveryButton" class="button primary large" type="button">Recuperar cofre do Drive e entrar</button>
             <p id="lockDriveRecoveryMessage" class="form-message" role="status" aria-live="polite"></p>
           </section>
@@ -88,7 +90,7 @@
         <div class="brand-mark small" aria-hidden="true">TP</div>
         <div>
           <strong>Tutoria PEI</strong>
-          <span>Protótipo fictício v0.2.5</span>
+          <span>Protótipo fictício v0.2.6</span>
         </div>
       </div>
 
@@ -355,7 +357,7 @@
             <h3>Cofre cifrado</h3>
             <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
             <dl class="definition-list">
-              <div><dt>Versão da ferramenta</dt><dd>v0.2.5</dd></div>
+              <div><dt>Versão da ferramenta</dt><dd>v0.2.6</dd></div>
               <div><dt>Código do cofre</dt><dd id="vaultCode">-</dd></div>
               <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
               <div><dt>Estado de envio</dt><dd id="syncPendingStatus">-</dd></div>
@@ -392,9 +394,11 @@
               <label for="driveRecoveryKey">Chave de recuperação</label>
               <input id="driveRecoveryKey" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
               <label for="driveNewPassword">Nova senha do cofre</label>
-              <input id="driveNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
+              <input id="driveNewPassword" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
               <label for="driveNewPasswordConfirm">Confirmar nova senha</label>
-              <input id="driveNewPasswordConfirm" type="password" autocomplete="new-password" minlength="8" placeholder="Repita a nova senha">
+              <input id="driveNewPasswordConfirm" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="8" placeholder="Repita a nova senha">
+              <button id="driveShowPasswords" class="button ghost" type="button" aria-pressed="false">Mostrar senhas</button>
+              <p id="drivePasswordMatch" class="field-help password-match" role="status" aria-live="polite">Aguardando confirmação da nova senha.</p>
               <div class="button-row">
                 <button id="recoverDriveButton" class="button primary" type="button">Recuperar cofre do Drive e sincronizar</button>
               </div>
@@ -645,6 +649,6 @@
   <section id="printArea" class="print-area" aria-hidden="true"></section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="app.js?v=0.2.5"></script>
+  <script type="module" src="app.js?v=0.2.6"></script>
 </body>
 </html>
