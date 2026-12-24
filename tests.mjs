@@ -5,6 +5,7 @@ import {
   buildDocumentPackage,
   buildDocumentXlsx,
   buildManagementReport,
+  activeItems,
   cleanedCycleState,
   composeEventDetails,
   computeAlerts,
