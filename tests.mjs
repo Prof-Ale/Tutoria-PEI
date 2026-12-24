@@ -1190,4 +1190,212 @@ await test("HTML da FIAP tem página por tutorado, duas metades e CSS A4 paisage
   assert.ok(styles.includes("break-after: page"));
 });
 
+
+function remoteVaultFile(envelope, vaultId, id = "arquivo-recuperacao") {
+  return {
+    id,
+    name: "tutoria-pei-cofre.json",
+    version: "1",
+    modifiedTime: "2026-12-24T16:00:00.000Z",
+    size: String(JSON.stringify(envelope).length),
+    appProperties: { app: "tutoria-pei", vaultId, appVersion: "0.2.5" },
+    envelope: structuredClone(envelope)
+  };
+}
+
+function recoveryEvent(id, title) {
+  return {
+    id,
+    studentId: "aluno-ficticio-1",
+    type: "conversa",
+    date: "2026-12-24",
+    title,
+    fact: "Registro fictício de recuperação",
+    report: "",
+    tutorReading: "",
+    nextStep: "",
+    details: "",
+    visibility: "restrito",
+    status: "concluido",
+    dueDate: "",
+    createdAt: "2026-12-24T16:00:00.000Z",
+    updatedAt: "2026-12-24T16:00:00.000Z",
+    deletedAt: null
+  };
+}
+
+await test("recuperação do Drive mescla senha divergente e preserva cofre e chave", async () => {
+  const originalPassword = "senha-original-123";
+  const divergentPassword = "senha-divergente-456";
+  const newPassword = "senha-nova-conhecida-789";
+  const original = await createVault(originalPassword, seedFictionalState());
+
+  const remoteState = structuredClone(original.state);
+  remoteState.events.push(recoveryEvent("evento-remoto-recuperacao", "Alteração remota fictícia"));
+  remoteState.revision += 1;
+  const remoteEnvelope = await encryptStateWithSession(structuredClone(original.session), remoteState);
+
+  const localState = structuredClone(original.state);
+  localState.events.push(recoveryEvent("evento-local-recuperacao", "Alteração local fictícia"));
+  localState.revision += 1;
+  const divergentEnvelope = await encryptStateWithSession(
+    structuredClone(original.session),
+    localState,
+    { newPassword: divergentPassword }
+  );
+  const localUnlocked = await unlockVaultEnvelope(divergentPassword, divergentEnvelope);
+  const beforeLocal = structuredClone(localState);
+  const drive = fakeDrive([remoteVaultFile(remoteEnvelope, original.state.vaultId)]);
+
+  const result = await synchronizeVault({
+    mode: "sync",
+    localState,
+    localSession: localUnlocked.session,
+    password: divergentPassword,
+    recoveryKey: original.recoveryKey,
+    newPassword,
+    pairedVaultId: original.state.vaultId,
+    drive
+  });
+
+  assert.equal(result.action, "recovered-synchronized");
+  assert.equal(result.recovered, true);
+  assert.equal(drive.uploads, 1);
+  assert.deepEqual(localState, beforeLocal);
+  assert.equal(result.state.vaultId, original.state.vaultId);
+  assert.ok(result.state.events.some((event) => event.id === "evento-local-recuperacao"));
+  assert.ok(result.state.events.some((event) => event.id === "evento-remoto-recuperacao"));
+  assert.deepEqual(result.session.rawDataKey, original.session.rawDataKey);
+  assert.equal(result.envelope.recoveryKdf.salt, remoteEnvelope.recoveryKdf.salt);
+  assert.deepEqual(result.envelope.wraps.recovery, remoteEnvelope.wraps.recovery);
+  assert.notEqual(result.envelope.kdf.salt, remoteEnvelope.kdf.salt);
+  assert.notEqual(result.envelope.wraps.password.ciphertext, remoteEnvelope.wraps.password.ciphertext);
+
+  const openedWithNew = await unlockVaultEnvelope(newPassword, drive.files[0].envelope);
+  assert.equal(openedWithNew.state.vaultId, original.state.vaultId);
+  await assert.rejects(() => unlockVaultEnvelope(originalPassword, drive.files[0].envelope), /Senha incorreta/);
+  await assert.rejects(() => unlockVaultEnvelope(divergentPassword, drive.files[0].envelope), /Senha incorreta/);
+  const recoveredAgain = await recoverVaultEnvelope(original.recoveryKey, drive.files[0].envelope);
+  assert.equal(recoveredAgain.state.vaultId, original.state.vaultId);
+  assert.deepEqual(recoveredAgain.session.rawDataKey, original.session.rawDataKey);
+});
+
+await test("entrada pelo Drive com chave de recuperação não cria seed nem chave nova", async () => {
+  const original = await createVault("senha-original-entry", seedFictionalState());
+  const drive = fakeDrive([remoteVaultFile(original.envelope, original.state.vaultId, "arquivo-entry-recuperacao")]);
+  const result = await synchronizeVault({
+    mode: "entry",
+    recoveryKey: original.recoveryKey,
+    newPassword: "senha-entry-nova-123",
+    drive
+  });
+  assert.equal(result.action, "recovered-entered");
+  assert.equal(result.state.vaultId, original.state.vaultId);
+  assert.equal(result.state.students.length, original.state.students.length);
+  assert.equal(result.state.events.length, original.state.events.length);
+  assert.deepEqual(result.session.rawDataKey, original.session.rawDataKey);
+  assert.deepEqual(result.envelope.wraps.recovery, original.envelope.wraps.recovery);
+  const recovered = await recoverVaultEnvelope(original.recoveryKey, drive.files[0].envelope);
+  assert.equal(recovered.state.vaultId, original.state.vaultId);
+});
+
+await test("chave errada, identidade diferente e falha de upload não enviam nem alteram local", async () => {
+  const original = await createVault("senha-original-falhas", seedFictionalState());
+  const other = await createVault("senha-outro-cofre", seedFictionalState());
+  const localState = structuredClone(original.state);
+  localState.events.push(recoveryEvent("evento-local-falha", "Pendente fictício"));
+  localState.revision += 1;
+  const beforeLocal = structuredClone(localState);
+  const beforeSessionPassword = original.session.password;
+
+  const wrongKeyDrive = fakeDrive([remoteVaultFile(original.envelope, original.state.vaultId, "arquivo-chave-errada")]);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "sync",
+      localState,
+      localSession: original.session,
+      password: "senha-divergente-falha",
+      recoveryKey: other.recoveryKey,
+      newPassword: "senha-nova-falha-123",
+      pairedVaultId: original.state.vaultId,
+      drive: wrongKeyDrive
+    }),
+    /chave de recuperação não abriu/
+  );
+  assert.equal(wrongKeyDrive.uploads, 0);
+  assert.deepEqual(localState, beforeLocal);
+  assert.equal(original.session.password, beforeSessionPassword);
+
+  const identityDrive = fakeDrive([remoteVaultFile(original.envelope, original.state.vaultId, "arquivo-identidade-recuperacao")]);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "sync",
+      localState: other.state,
+      localSession: other.session,
+      password: "senha-outro-cofre",
+      recoveryKey: original.recoveryKey,
+      newPassword: "senha-nova-identidade",
+      drive: identityDrive
+    }),
+    /cofres diferentes/
+  );
+  assert.equal(identityDrive.uploads, 0);
+
+  const failDrive = fakeDrive(
+    [remoteVaultFile(original.envelope, original.state.vaultId, "arquivo-upload-recuperacao")],
+    { failUpload: true }
+  );
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "sync",
+      localState,
+      localSession: original.session,
+      password: "senha-divergente-falha",
+      recoveryKey: original.recoveryKey,
+      newPassword: "senha-nova-falha-456",
+      pairedVaultId: original.state.vaultId,
+      drive: failDrive
+    }),
+    /Falha simulada/
+  );
+  assert.equal(failDrive.uploads, 1);
+  assert.deepEqual(localState, beforeLocal);
+  assert.equal(original.session.password, beforeSessionPassword);
+  assert.deepEqual(failDrive.files[0].envelope, original.envelope);
+});
+
+await test("UI de recuperação do Drive existe e bloqueio limpa campos sensíveis", async () => {
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const index = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  const styles = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  for (const expected of [
+    'id="driveRecoveryPanel"',
+    'id="driveRecoveryKey"',
+    'id="driveNewPassword"',
+    'id="driveNewPasswordConfirm"',
+    'id="recoverDriveButton"',
+    "Recuperar cofre do Drive e sincronizar",
+    'id="lockDriveRecoveryPanel"',
+    'id="lockDriveRecoveryKey"',
+    'id="lockDriveNewPassword"',
+    'id="lockDriveNewPasswordConfirm"',
+    'id="enterDriveRecoveryButton"',
+    "Não lembro a senha do Drive, usar chave de recuperação",
+    "Não envie a chave no chat",
+    "mesma chave continua válida"
+  ]) assert.ok(index.includes(expected), `index sem ${expected}`);
+  for (const expected of [
+    "function clearDriveRecoveryFields",
+    "function showDriveRecoveryPanel",
+    "function showLockDriveRecoveryPanel",
+    "async function recoverDriveAndSync",
+    "async function enterDriveVaultWithRecovery",
+    'error.code === "remote-password-mismatch"',
+    "clearDriveRecoveryFields();",
+    "hideDriveRecoveryPanels();"
+  ]) assert.ok(app.includes(expected), `app sem ${expected}`);
+  assert.ok(styles.includes(".drive-recovery-panel"));
+  assert.ok(styles.includes(".drive-recovery-panel[hidden]"));
+});
+
 console.log(`\n${passed} testes passaram.`);

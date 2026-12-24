@@ -781,13 +781,9 @@ input, select, textarea { overflow-wrap: anywhere; }
     padding: 0.65rem 0.35rem;
     text-align: center;
     white-space: normal;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-    text-align: center;
-    white-space: normal;
     overflow-wrap: anywhere;
     font-size: 0.82rem;
-    line-height: 1.2;
+    line-height: 1.25;
   }
   .sidebar-status {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1013,4 +1009,26 @@ input, select, textarea { overflow-wrap: anywhere; }
   .fiap-observations { min-height: 11mm; }
   .fiap-signatures { margin-top: 7mm; }
   .fiap-footer { margin-top: 1.5mm; }
+}
+
+/* v0.2.5: recuperação segura do cofre do Drive */
+.drive-recovery-panel {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 0.85rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  text-align: left;
+}
+.drive-recovery-panel[hidden] { display: none; }
+.drive-recovery-panel h2,
+.drive-recovery-panel h4 { margin: 0; }
+.drive-recovery-panel input { width: 100%; }
+.drive-recovery-panel .button { width: 100%; }
+@media (max-width: 640px) {
+  .drive-recovery-panel { padding: 0.85rem; }
 }

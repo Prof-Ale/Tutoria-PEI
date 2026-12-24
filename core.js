@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.2.4";
+export const APP_VERSION = "0.2.5";
 
 export const FIAP_SUBJECTS_EF = [
   "Arte", "Ciências", "Educação Financeira", "Educação Física", "Eletivas",
@@ -2139,7 +2139,9 @@ export async function synchronizeVault({
   mode = "sync",
   localState = null,
   localSession = null,
-  password,
+  password = null,
+  recoveryKey = null,
+  newPassword = null,
   pairedVaultId = null,
   drive,
   maxAttempts = 3,
@@ -2148,7 +2150,19 @@ export async function synchronizeVault({
   if (!drive?.listFiles || !drive?.download || !drive?.upload) {
     throw new VaultSyncError("drive-adapter-missing", "A sincronização não foi configurada corretamente.");
   }
-  if (!password) throw new VaultSyncError("password-missing", "Abra o cofre antes de sincronizar.");
+  const remoteRecovery = Boolean(recoveryKey);
+  if (remoteRecovery) {
+    try {
+      assertPassword(newPassword);
+    } catch {
+      throw new VaultSyncError(
+        "remote-recovery-password-invalid",
+        "Defina uma nova senha com pelo menos 8 caracteres para recuperar o cofre do Drive. Nada foi enviado."
+      );
+    }
+  } else if (!password) {
+    throw new VaultSyncError("password-missing", "Abra o cofre antes de sincronizar.");
+  }
   if (mode === "sync" && (!localState || !localSession)) {
     throw new VaultSyncError("vault-locked", "Abra o cofre antes de sincronizar.");
   }
@@ -2171,6 +2185,12 @@ export async function synchronizeVault({
     }
 
     if (files.length === 0) {
+      if (remoteRecovery) {
+        throw new VaultSyncError(
+          "remote-vault-not-found",
+          "Nenhum cofre foi encontrado nesta conta do Drive para recuperar. Confira sua conta pessoal e o mesmo Client ID. Nada foi criado nem enviado."
+        );
+      }
       if (mode === "entry") {
         throw new VaultSyncError(
           "remote-vault-not-found",
@@ -2224,17 +2244,57 @@ export async function synchronizeVault({
       throw new VaultSyncError("remote-envelope-invalid", "O arquivo encontrado no Drive não é um cofre válido. Nada foi enviado.");
     }
 
-    let unlocked;
-    try {
-      unlocked = await unlockVaultEnvelope(password, remoteEnvelope);
-    } catch {
+    const declaredRemoteVaultId = remoteEnvelope.vaultId || null;
+    const appPropertyVaultId = remoteFile.appProperties?.vaultId || null;
+    if (declaredRemoteVaultId && appPropertyVaultId && declaredRemoteVaultId !== appPropertyVaultId) {
       throw new VaultSyncError(
-        "remote-password-mismatch",
-        "A senha deste aparelho não abriu o cofre do Drive. Confira a senha do primeiro aparelho. Nada foi enviado."
+        "vault-identity-mismatch",
+        "A identidade declarada do cofre do Drive não confere. A sincronização parou sem enviar nada."
+      );
+    }
+    const knownRemoteVaultId = declaredRemoteVaultId || appPropertyVaultId;
+    if (pairedVaultId && knownRemoteVaultId && pairedVaultId !== knownRemoteVaultId) {
+      throw new VaultSyncError(
+        "paired-namespace-mismatch",
+        "O cofre encontrado no Drive não é o cofre pareado com este aparelho. Confira a conta Google pessoal e o Client ID. Nada foi enviado."
+      );
+    }
+    if (mode === "sync" && localState?.vaultId && knownRemoteVaultId && localState.vaultId !== knownRemoteVaultId) {
+      throw new VaultSyncError(
+        "vault-identity-mismatch",
+        "Este aparelho e o Drive estão com cofres diferentes. A sincronização parou para não misturar bases. Nada foi enviado."
+      );
+    }
+    if (mode === "sync" && remoteEnvelope.version < 2 && localSession?.kind === "v2") {
+      throw new VaultSyncError(
+        "legacy-remote-downgrade",
+        "A cópia do Drive é antiga e sem chave de recuperação. A sincronização parou para não rebaixar o cofre deste aparelho. Nada foi enviado."
       );
     }
 
-    const explicitRemoteVaultId = remoteEnvelope.vaultId || unlocked.state.vaultId || remoteFile.appProperties?.vaultId || null;
+    let unlocked;
+    if (remoteRecovery) {
+      phase("recuperando");
+      try {
+        unlocked = await recoverVaultEnvelope(recoveryKey, remoteEnvelope);
+      } catch {
+        throw new VaultSyncError(
+          "remote-recovery-key-invalid",
+          "A chave de recuperação não abriu o cofre do Drive. Confira a anotação e tente novamente. Nada foi enviado e a chave continua sendo a mesma."
+        );
+      }
+    } else {
+      try {
+        unlocked = await unlockVaultEnvelope(password, remoteEnvelope);
+      } catch {
+        throw new VaultSyncError(
+          "remote-password-mismatch",
+          "A senha deste aparelho não abriu o cofre do Drive. Nada foi enviado. Se você não lembra a senha original, use a chave de recuperação anotada para definir uma nova senha."
+        );
+      }
+    }
+
+    const explicitRemoteVaultId = declaredRemoteVaultId || unlocked.state.vaultId || appPropertyVaultId || null;
     if (pairedVaultId && explicitRemoteVaultId && pairedVaultId !== explicitRemoteVaultId) {
       throw new VaultSyncError(
         "paired-namespace-mismatch",
@@ -2244,13 +2304,7 @@ export async function synchronizeVault({
     if (mode === "sync" && localState?.vaultId && explicitRemoteVaultId && localState.vaultId !== explicitRemoteVaultId) {
       throw new VaultSyncError(
         "vault-identity-mismatch",
-        "Este aparelho e o Drive estão com cofres diferentes. A sincronização parou para não misturar bases."
-      );
-    }
-    if (mode === "sync" && remoteEnvelope.version < 2 && localSession?.kind === "v2") {
-      throw new VaultSyncError(
-        "legacy-remote-downgrade",
-        "A cópia do Drive é antiga e sem chave de recuperação. A sincronização parou para não rebaixar o cofre deste aparelho."
+        "Este aparelho e o Drive estão com cofres diferentes. A sincronização parou para não misturar bases. Nada foi enviado."
       );
     }
 
@@ -2269,9 +2323,14 @@ export async function synchronizeVault({
     candidate.lastSyncAt = syncedAt;
     candidate.lastSyncRevision = candidate.revision;
     candidate.lastBackupAt = syncedAt;
-    const envelope = await encryptStateWithSession(candidateSession, candidate);
+    const envelope = await encryptStateWithSession(
+      candidateSession,
+      candidate,
+      remoteRecovery ? { newPassword } : {}
+    );
 
-    const needsUpload = mode === "sync"
+    const needsUpload = remoteRecovery
+      || mode === "sync"
       || !remoteEnvelope.vaultId
       || remoteFile.appProperties?.vaultId !== remoteVaultId;
 
@@ -2281,7 +2340,8 @@ export async function synchronizeVault({
         session: candidateSession,
         envelope,
         remoteFile,
-        action: "entered",
+        action: remoteRecovery ? "recovered-entered" : "entered",
+        recovered: remoteRecovery,
         attempts: attempt,
         summary: syncSummary(candidate)
       };
@@ -2329,7 +2389,10 @@ export async function synchronizeVault({
       session: candidateSession,
       envelope,
       remoteFile: uploadedFile || after[0],
-      action: mode === "entry" ? "entered" : "synchronized",
+      action: remoteRecovery
+        ? (mode === "entry" ? "recovered-entered" : "recovered-synchronized")
+        : (mode === "entry" ? "entered" : "synchronized"),
+      recovered: remoteRecovery,
       attempts: attempt,
       summary: syncSummary(candidate)
     };

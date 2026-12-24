@@ -1,10 +1,10 @@
-# Tutoria PEI: protótipo v0.2.4
+# Tutoria PEI: protótipo v0.2.5
 
 Protótipo pessoal do Prof. Alê para acompanhar tutorados do PEI. Esta versão usa somente estudantes fictícios e serve para homologação da experiência, do cofre cifrado, do backup e da sincronização entre celular e laptop.
 
 Não cadastre aluno real neste protótipo. A base real de 2027 deve começar limpa, em cofre novo, depois da homologação completa.
 
-Estado em 23/12/2026: a v0.2.4 está publicada no GitHub Pages, com gerador de documentos adaptado ao modelo FIAP enviado pelo capitão. Ele homologou a FIAP individual, de todos, PDF, XLSX, celular e bloqueio. A homologação real da sincronização entre laptop e celular continua pendente, assim como a impressão física explicitada.
+Estado em 24/12/2026: a v0.2.5 corrige a recuperação do cofre do Drive quando a senha atual do aparelho não abre a cópia remota e a senha original foi esquecida. Ela preserva a FIAP homologada na v0.2.4 e incorpora a navegação móvel, o conflito sem duplicação e a exclusão lógica sem ressurreição da PR #1. A homologação real da recuperação e da sincronização entre laptop e celular continua pendente.
 
 ## Princípio central herdado da v0.2.3
 
@@ -22,6 +22,7 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Envelope v2 com chave de dados aleatória envolvida separadamente pela senha e pela chave de recuperação, usando PBKDF2 e AES-GCM. Cofres antigos v0.1 e v0.2 continuam abrindo com senha.
 - Identidade única do cofre no estado, no envelope e nos metadados do arquivo do Drive.
 - Entrada do segundo aparelho pelo cofre existente do Drive, adotando a sessão remota e a mesma chave de recuperação.
+- Recuperação da cópia do Drive com a chave anotada quando a senha original foi esquecida: define nova senha, preserva identidade, chave de dados e chave de recuperação, mescla alterações locais e remotas e só envia depois das conferências de identidade e versão.
 - Sincronização transacional por candidato: em falha, o estado e a sessão locais anteriores são preservados.
 - Proteção contra clique duplo, sincronização simultânea, múltiplos arquivos remotos, conta pareada vazia, identidade diferente e mudança concorrente no Drive.
 - Estado visível de alterações pendentes de envio.
@@ -43,18 +44,19 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Planilha XLSX gerada no aparelho, sem biblioteca externa, com abas Capa, Resumo, Tutorados, Frequência, Notas_5_conceito, Registros, FE2_Coletiva, FE1 por tutorado quando o bloco está selecionado e aba FIAP por tutorado quando o modelo FIAP ou o bloco FIAP está selecionado.
 - Relatório para gestão fechado por padrão: nenhum bloco e nenhum registro começam marcados. Telefone do responsável só entra com marcação separada. `details` legado não entra automaticamente.
 - Exportação e importação de backup cifrado, com bloqueio de backup de outro cofre quando as identidades são conhecidas.
-- Mesclagem com preservação de versão divergente como conflito e tela de resolução lado a lado.
+- Mesclagem com preservação de versão divergente como conflito, sem duplicar o mesmo conflito em merge repetido, e tela de resolução lado a lado.
+- Exclusão lógica já registrada no estado propaga no merge sem ressuscitar o tutorado em sincronização repetida.
 - Arquivamento de ciclo letivo com download cifrado. A limpeza da base ativa só é liberada após confirmação expressa de arquivo salvo.
-- Interface móvel corrigida para evitar estouro horizontal, com ações compactas e alvos de toque maiores.
+- Interface móvel sem estouro horizontal, com navegação em 3 colunas no celular, rótulos legíveis e alvos de toque de pelo menos 44 px.
 - Service worker com navegação buscando rede primeiro e voltando ao cache quando offline. Arquivo único não tenta registrar service worker.
 - Auditoria pré-GitHub local e `.gitignore` para cofres, backups e arquivos de ciclo.
 
-## O que a v0.2.4 ainda não resolve
+## O que a v0.2.5 ainda não resolve
 
 Estes itens continuam para versão futura ou homologação posterior:
 
-- exclusão individual propagável, tombstones e barreira completa contra ressurreição após limpeza de ciclo;
-- conflitos determinísticos que nunca retornam após resolução;
+- interface completa de exclusão individual, tombstones para todos os tipos de registro e barreira completa contra ressurreição após limpeza de ciclo;
+- garantia completa de que conflito já resolvido nunca retorne em qualquer sequência de sincronização;
 - presença e nota deduplicadas por chave natural;
 - rotação completa de senha, chave de recuperação e chave de dados após comprometimento;
 - validação forte de envelope e esquema importado;
@@ -74,7 +76,7 @@ node tests.mjs
 node audit-pre-github.mjs .
 ```
 
-A suíte v0.2.4 cobre o núcleo anterior e acrescenta regressões para:
+A suíte v0.2.5 cobre o núcleo anterior e acrescenta regressões para:
 
 - busca por termos, prefixo, ordem e acento;
 - relatório fechado por padrão, telefone opcional e `details` legado bloqueado;
@@ -92,6 +94,8 @@ A suíte v0.2.4 cobre o núcleo anterior e acrescenta regressões para:
 - 5º conceito no documento sem entrar na tendência;
 - documento da gestão sem telefone por padrão, endereço, restrito, leitura do tutor ou details legado;
 - gerações acumulativas com versão, anterior comparável e novidades;
+- merge repetido sem duplicar conflito já preservado;
+- exclusão lógica propagada sem ressurreição;
 - histórico de gerações preservado no merge e limpo no novo ciclo;
 - XLSX como ZIP válido, com abas esperadas, FE1, FE2 e nota numérica;
 - padrões FIAP EF e EM, disciplinas exatas, causas 1 a 16 e providências A a M;
@@ -101,11 +105,15 @@ A suíte v0.2.4 cobre o núcleo anterior e acrescenta regressões para:
 - FIAP individual e todos, com filtros de gestão;
 - novidade após alterar FIAP ou configuração;
 - XLSX com aba FIAP por tutorado, marcações X e nota numérica;
-- HTML e CSS da FIAP com duas metades, quebra por tutorado e página A4 paisagem.
+- HTML e CSS da FIAP com duas metades, quebra por tutorado e página A4 paisagem;
+- recuperação do Drive com senha local divergente, mesclagem sem perda, nova senha, mesma identidade, mesma chave de dados e mesma chave de recuperação;
+- entrada pelo Drive com chave de recuperação, sem seed e sem chave nova;
+- chave errada, identidade diferente e falha de upload sem enviar nem alterar o estado local;
+- painel de recuperação do Drive e limpeza dos campos sensíveis no bloqueio.
 
-Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
+A suíte reconciliada tem 47 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
 
-## Documentos acumulativos da v0.2.4
+## Documentos acumulativos
 
 Na tela Documentos, escolha:
 
@@ -125,7 +133,7 @@ Para a gestão, o documento nasce filtrado: sem endereço, sem telefone por padr
 PDF e XLSX são arquivos legíveis fora do cofre. Confira a prévia, o destinatário e o nome do arquivo antes de compartilhar. O nome usa data, destinatário, escopo, período e versão. Para gestão, o nome individual não leva o nome do tutorado.
 
 
-## FIAP da v0.2.4
+## FIAP
 
 A FIAP usa somente os campos do modelo: escola, etapa, estudante, turma ou série, número, tutor, disciplinas, notas, 5º conceito, conceito final, observações, assinaturas, causas e providências. Telefone, endereço, registros restritos, leitura do tutor e details legado não entram na FIAP, nem na versão do tutor.
 
@@ -133,12 +141,12 @@ As listas padrão são as do modelo enviado pelo capitão: 18 disciplinas no Ens
 
 No PDF, cada FIAP ocupa uma página A4 paisagem. Na planilha, cada tutorado ganha uma aba FIAP com as duas metades lado a lado: disciplinas e fechamento à esquerda, causas e providências à direita, com X nas marcações e notas numéricas quando o lançamento é numérico.
 
-## Homologação da v0.2.4
+## Homologação da FIAP
 
 O capitão homologou este roteiro em 23/12/2026 e relatou todos ok: individual, todos, PDF, XLSX, celular e bloqueio. Faça novas conferências somente com dados fictícios.
 
-1. Abra a v0.2.4 local ou o arquivo único e crie ou abra a demonstração fictícia.
-2. Confira a versão v0.2.4 depois de abrir o cofre.
+1. Abra a v0.2.5 local ou o arquivo único e crie ou abra a demonstração fictícia.
+2. Confira a versão v0.2.5 depois de abrir o cofre.
 3. Em Nota e frequência, lance um 5º conceito fictício e confira que ele aparece na ficha sem virar tendência.
 4. Abra Documentos e gere PDF de todos para gestão. Confira capa, versão v1, resumo, FE 1, acompanhamento, frequência, notas com 5º conceito, registros compartilháveis e FE 2.
 5. Gere XLSX de todos para gestão e abra a planilha. Confira as abas e se não há telefone, endereço, restrito ou leitura do tutor.
@@ -153,13 +161,22 @@ O capitão homologou este roteiro em 23/12/2026 e relatou todos ok: individual, 
 14. Bloqueie o cofre e confira que prévia, histórico, configuração, editor da FIAP e área de impressão somem da tela.
 15. No celular, confira a tela Documentos e o editor da FIAP sem corte à direita.
 
+
+## Recuperação do cofre do Drive
+
+Se a senha atual abre o cofre deste aparelho, mas não abre a cópia do Drive, a sincronização para e nada é enviado. Na tela Cofre e Drive aparece o painel **Recuperar cofre do Drive**. Digite a chave de recuperação anotada fora dos aparelhos, defina e confirme uma nova senha e toque em **Recuperar cofre do Drive e sincronizar**.
+
+A ferramenta baixa o envelope cifrado, confere arquivo único e identidade, abre a cópia remota com a chave, mescla alterações locais e remotas, troca somente a proteção por senha e envia o mesmo cofre. A identidade, a chave de dados e a chave de recuperação continuam as mesmas. A senha original e a senha divergente deixam de abrir a cópia recuperada. Chave errada, identidade diferente, múltiplos arquivos ou falha de envio não alteram o estado local.
+
+Na tela inicial, **Não lembro a senha do Drive, usar chave de recuperação** permite entrar no cofre existente e definir nova senha sem criar demonstração nem gerar outra chave. Não envie senha nem chave de recuperação no chat.
+
 ## Homologação real da sincronização publicada
 
 Faça somente com dados fictícios.
 
 ### No laptop
 
-1. Abra a v0.2.4 publicada no laptop e confirme a versão visível depois de abrir o cofre.
+1. Abra a v0.2.5 publicada no laptop e confirme a versão visível depois de abrir o cofre.
 2. Abra o cofre fictício existente ou crie a demonstração se este for o primeiro aparelho.
 3. Confira em Cofre e Drive: versão visível, código do cofre e estado de envio.
 4. Crie ou confira o tutorado fictício `Teste Sync Laptop 2212`, turma `TESTE`.
@@ -168,7 +185,7 @@ Faça somente com dados fictícios.
 
 ### No celular
 
-1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.4 depois de abrir o cofre.
+1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.5 depois de abrir o cofre.
 2. Na tela inicial, digite a mesma senha do cofre do laptop.
 3. Cole o mesmo Client ID usado no laptop.
 4. Toque em Entrar com cofre existente do Drive.
@@ -197,6 +214,7 @@ Faça somente com a base fictícia:
 6. Abra com a senha nova.
 7. Bloqueie e recupere com a mesma chave, definindo outra senha de teste.
 8. Depois de sincronizar, a mesma chave deve continuar abrindo a cópia do Drive.
+9. Se a senha local divergir da cópia do Drive, use o painel de recuperação do Drive e confira que a nova senha abre, as senhas antiga e divergente não abrem e a mesma chave continua válida.
 
 ## Publicação
 
@@ -207,7 +225,7 @@ Checklist:
 1. Rodar `node tests.mjs` e `node audit-pre-github.mjs .`. Erro da auditoria bloqueia a publicação.
 2. Conferir que só entram código, documentação, testes e dados fictícios.
 3. Publicar `index.html`, `styles.css`, `app.js`, `core.js`, `manifest.webmanifest`, `icon.svg` e `sw.js` na mesma pasta.
-4. Confirmar cache `tutoria-pei-prototipo-v0.2.4` e arquivos com query `v=0.2.4`.
+4. Confirmar cache `tutoria-pei-prototipo-v0.2.5` e arquivos com query `v=0.2.5`.
 5. Abrir no laptop e no celular, confirmar versão visível e código do cofre.
 6. Repetir marcador ida e volta somente com dados fictícios.
 7. Só depois da homologação completa criar o cofre real limpo de 2027.

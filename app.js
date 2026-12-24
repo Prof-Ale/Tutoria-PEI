@@ -34,7 +34,7 @@ import {
   unlockVaultEnvelope,
   vaultCode,
   welcomingTemplate
-} from "./core.js?v=0.2.4";
+} from "./core.js?v=0.2.5";
 
 const VAULT_KEY = "tutoriaPeiPrototipoVaultV1";
 const DRIVE_CONFIG_KEY = "tutoriaPeiDriveClientId";
@@ -128,6 +128,58 @@ function setLockMessage(message = "") {
 
 function setDriveMessage(message = "") {
   $("#driveMessage").textContent = message;
+}
+
+function clearDriveRecoveryFields() {
+  [
+    "#driveRecoveryKey", "#driveNewPassword", "#driveNewPasswordConfirm",
+    "#lockDriveRecoveryKey", "#lockDriveNewPassword", "#lockDriveNewPasswordConfirm"
+  ].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.value = "";
+  });
+  ["#driveRecoveryMessage", "#lockDriveRecoveryMessage"].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.textContent = "";
+  });
+}
+
+function hideDriveRecoveryPanels() {
+  const panel = $("#driveRecoveryPanel");
+  if (panel) panel.hidden = true;
+  const lockPanel = $("#lockDriveRecoveryPanel");
+  if (lockPanel) lockPanel.hidden = true;
+  const toggle = $("#showLockDriveRecoveryButton");
+  if (toggle) toggle.setAttribute("aria-expanded", "false");
+}
+
+function showDriveRecoveryPanel() {
+  const panel = $("#driveRecoveryPanel");
+  if (!panel) return;
+  panel.hidden = false;
+  $("#driveRecoveryKey")?.focus();
+}
+
+function showLockDriveRecoveryPanel() {
+  const panel = $("#lockDriveRecoveryPanel");
+  if (!panel) return;
+  panel.hidden = false;
+  $("#showLockDriveRecoveryButton")?.setAttribute("aria-expanded", "true");
+  $("#lockDriveRecoveryKey")?.focus();
+}
+
+function readDriveRecoveryInput(prefix) {
+  const recoveryKey = $(`#${prefix}RecoveryKey`)?.value.trim() || "";
+  const newPassword = $(`#${prefix}NewPassword`)?.value || "";
+  const confirmation = $(`#${prefix}NewPasswordConfirm`)?.value || "";
+  if (!recoveryKey) throw new Error("Digite a chave de recuperação anotada fora dos aparelhos. Nada foi enviado.");
+  if (!newPassword || newPassword.length < 8) {
+    throw new Error("Defina uma nova senha com pelo menos 8 caracteres. Nada foi enviado.");
+  }
+  if (newPassword !== confirmation) {
+    throw new Error("A confirmação da nova senha não confere. Nada foi enviado.");
+  }
+  return { recoveryKey, newPassword };
 }
 
 function readDrivePairing() {
@@ -245,6 +297,8 @@ function clearSensitiveDom() {
   $("#toast").textContent = "";
   $("#toast").classList.remove("show");
   setDriveMessage("");
+  clearDriveRecoveryFields();
+  hideDriveRecoveryPanels();
   const docMessage = $("#docMessage");
   if (docMessage) docMessage.textContent = "";
   ["#fiapConfigMessage", "#fiapMessage"].forEach((selector) => {
@@ -293,6 +347,8 @@ function lockVault(message = "Cofre bloqueado.") {
   $("#vaultPassword").value = "";
   $("#recoveryKeyInput").value = "";
   $("#recoveryNewPassword").value = "";
+  clearDriveRecoveryFields();
+  hideDriveRecoveryPanels();
   refreshLockScreenState();
   setLockMessage(message);
   $("#vaultPassword").focus();
@@ -1821,6 +1877,24 @@ function setSyncBusy(busy) {
   }
   const saveButton = $("#saveDriveConfigButton");
   if (saveButton) saveButton.disabled = busy;
+  const recoverButton = $("#recoverDriveButton");
+  if (recoverButton) {
+    recoverButton.disabled = busy;
+    recoverButton.setAttribute("aria-busy", busy ? "true" : "false");
+    recoverButton.textContent = busy
+      ? "Recuperando e sincronizando..."
+      : "Recuperar cofre do Drive e sincronizar";
+  }
+  const enterRecoveryButton = $("#enterDriveRecoveryButton");
+  if (enterRecoveryButton) {
+    enterRecoveryButton.disabled = busy;
+    enterRecoveryButton.setAttribute("aria-busy", busy ? "true" : "false");
+    enterRecoveryButton.textContent = busy
+      ? "Recuperando cofre do Drive..."
+      : "Recuperar cofre do Drive e entrar";
+  }
+  const showRecoveryButton = $("#showLockDriveRecoveryButton");
+  if (showRecoveryButton) showRecoveryButton.disabled = busy;
   if (state) renderVaultInfo();
 }
 
@@ -1828,6 +1902,7 @@ function syncPhaseMessage(phase) {
   const messages = {
     listando: "Conferindo se existe um único cofre no Drive pessoal...",
     baixando: "Baixando o cofre cifrado do Drive...",
+    recuperando: "Conferindo a chave de recuperação no cofre do Drive...",
     mesclando: "Mesclando registros sem apagar versões divergentes...",
     "conferindo-versao": "Conferindo se o Drive mudou durante a sincronização...",
     enviando: "Enviando somente o cofre cifrado...",
@@ -1836,7 +1911,7 @@ function syncPhaseMessage(phase) {
   return messages[phase] || "Sincronizando o cofre cifrado...";
 }
 
-async function runDriveVaultOperation({ mode, clientId, password }) {
+async function runDriveVaultOperation({ mode, clientId, password = null, recoveryKey = null, newPassword = null }) {
   if (syncInProgress) throw new Error("Já existe uma sincronização em andamento. Aguarde terminar.");
   if (!isValidDriveClientId(clientId)) {
     throw new Error("Client ID inválido. Cole o identificador terminado em apps.googleusercontent.com, sem enviar segredo nenhum.");
@@ -1854,6 +1929,8 @@ async function runDriveVaultOperation({ mode, clientId, password }) {
       localState: mode === "sync" ? state : null,
       localSession: mode === "sync" ? vaultSession : null,
       password,
+      recoveryKey,
+      newPassword,
       pairedVaultId,
       drive: createDriveAdapter(),
       onPhase: (phase) => {
@@ -1872,7 +1949,7 @@ async function runDriveVaultOperation({ mode, clientId, password }) {
     }
     state = result.state;
     vaultSession = result.session;
-    vaultPassword = password;
+    vaultPassword = newPassword || password;
     saveDrivePairing(clientId, result.state.vaultId);
     hasChangesToday = true;
     archiveDownloaded = false;
@@ -1912,6 +1989,54 @@ async function enterDriveVault() {
   } catch (error) {
     console.error(error);
     setLockMessage(error.message || "Não foi possível entrar pelo cofre do Drive.");
+    if (error.code === "remote-password-mismatch") showLockDriveRecoveryPanel();
+  }
+}
+
+async function enterDriveVaultWithRecovery() {
+  const clientId = $("#lockDriveClientId").value.trim();
+  if (!isValidDriveClientId(clientId)) {
+    clearDriveRecoveryFields();
+    setLockMessage("Client ID inválido. Cole o mesmo identificador usado no primeiro aparelho.");
+    $("#lockDriveClientId").focus();
+    return;
+  }
+  let recoveryInput;
+  try {
+    recoveryInput = readDriveRecoveryInput("lockDrive");
+  } catch (error) {
+    clearDriveRecoveryFields();
+    $("#lockDriveRecoveryMessage").textContent = error.message;
+    return;
+  }
+  if (hasLocalVault()) {
+    const confirmed = window.confirm(
+      "Recuperar e entrar pelo cofre do Drive substituirá o cofre de demonstração guardado neste navegador. Isso não apaga o arquivo do Drive. Se este aparelho tiver alterações fictícias ainda não sincronizadas, elas serão descartadas. Continuar?"
+    );
+    if (!confirmed) {
+      clearDriveRecoveryFields();
+      return;
+    }
+  }
+  setLockMessage("Abrindo o Google para escolher sua conta pessoal...");
+  try {
+    const result = await runDriveVaultOperation({
+      mode: "entry",
+      clientId,
+      recoveryKey: recoveryInput.recoveryKey,
+      newPassword: recoveryInput.newPassword
+    });
+    $("#vaultPassword").value = "";
+    hideDriveRecoveryPanels();
+    enterApp(`Cofre do Drive recuperado neste aparelho. Código ${vaultCode(result.state.vaultId)}.`);
+    setDriveMessage(`Recuperação concluída. Nova senha definida e mesma chave de recuperação válida. Código ${vaultCode(result.state.vaultId)}. Nenhuma demonstração nova foi criada.`);
+  } catch (error) {
+    console.error(error);
+    setLockMessage(error.message || "Não foi possível recuperar o cofre do Drive.");
+    $("#lockDriveRecoveryMessage").textContent = error.message || "Não foi possível recuperar o cofre do Drive.";
+    showLockDriveRecoveryPanel();
+  } finally {
+    clearDriveRecoveryFields();
   }
 }
 
@@ -1939,6 +2064,56 @@ async function syncWithDrive() {
     console.error(error);
     renderAll();
     setDriveMessage(error.message || "Não foi possível sincronizar com o Drive. Suas alterações continuam neste aparelho.");
+    if (error.code === "remote-password-mismatch") showDriveRecoveryPanel();
+  }
+}
+
+async function recoverDriveAndSync() {
+  if (!state || !vaultSession || !vaultPassword) {
+    setDriveMessage("Abra o cofre antes de recuperar a cópia do Drive.");
+    return;
+  }
+  const clientId = $("#driveClientId").value.trim();
+  if (!isValidDriveClientId(clientId)) {
+    clearDriveRecoveryFields();
+    showDriveRecoveryPanel();
+    setDriveMessage("Client ID inválido. Cole o identificador terminado em apps.googleusercontent.com. A configuração anterior não foi apagada.");
+    $("#driveClientId").focus();
+    return;
+  }
+  let recoveryInput;
+  try {
+    recoveryInput = readDriveRecoveryInput("drive");
+  } catch (error) {
+    clearDriveRecoveryFields();
+    showDriveRecoveryPanel();
+    $("#driveRecoveryMessage").textContent = error.message;
+    return;
+  }
+  setDriveMessage("Abrindo login do Google para recuperar e sincronizar o cofre cifrado...");
+  try {
+    const result = await runDriveVaultOperation({
+      mode: "sync",
+      clientId,
+      password: vaultPassword,
+      recoveryKey: recoveryInput.recoveryKey,
+      newPassword: recoveryInput.newPassword
+    });
+    hideDriveRecoveryPanels();
+    renderAll();
+    const summary = result.summary;
+    setDriveMessage(
+      `Recuperação e sincronização concluídas e conferidas. Nova senha definida, mesma chave de recuperação válida. Cofre ${vaultCode(result.state.vaultId)}: ${summary.students} tutorados, ${summary.events} registros e ${summary.conflicts} conflitos preservados.`
+    );
+    showToast("Cofre do Drive recuperado e sincronizado.");
+  } catch (error) {
+    console.error(error);
+    renderAll();
+    setDriveMessage(error.message || "Não foi possível recuperar o cofre do Drive. Suas alterações continuam neste aparelho.");
+    $("#driveRecoveryMessage").textContent = error.message || "Não foi possível recuperar o cofre do Drive.";
+    showDriveRecoveryPanel();
+  } finally {
+    clearDriveRecoveryFields();
   }
 }
 
@@ -1959,6 +2134,15 @@ function bindEvents() {
   });
 
   $("#enterDriveVaultButton").addEventListener("click", enterDriveVault);
+  $("#showLockDriveRecoveryButton").addEventListener("click", () => {
+    const panel = $("#lockDriveRecoveryPanel");
+    if (panel.hidden) showLockDriveRecoveryPanel();
+    else {
+      clearDriveRecoveryFields();
+      hideDriveRecoveryPanels();
+    }
+  });
+  $("#enterDriveRecoveryButton").addEventListener("click", enterDriveVaultWithRecovery);
   $("#showRecoveryButton").addEventListener("click", () => {
     $("#vaultForm").hidden = true;
     $("#recoveryCreatePanel").hidden = true;
@@ -1988,6 +2172,8 @@ function bindEvents() {
     } catch (error) {
       $("#recoveryMessage").textContent = error.message;
     } finally {
+      $("#recoveryKeyInput").value = "";
+      $("#recoveryNewPassword").value = "";
       $("#recoverButton").disabled = false;
     }
   });
@@ -2070,6 +2256,7 @@ function bindEvents() {
     setDriveMessage("Configuração salva neste aparelho. O Client ID não é senha e não abre o cofre.");
   });
   $("#syncDriveButton").addEventListener("click", syncWithDrive);
+  $("#recoverDriveButton").addEventListener("click", recoverDriveAndSync);
   $("#resetDemoButton").addEventListener("click", () => {
     const confirmed = window.confirm("Apagar o cofre fictício deste navegador e o pareamento local? Isso não apaga backup exportado nem arquivo no Drive.");
     if (!confirmed) return;

@@ -8,7 +8,7 @@
   <title>Tutoria PEI: protótipo</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=0.2.4-visual1">
+  <link rel="stylesheet" href="styles.css?v=0.2.5">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -35,8 +35,21 @@
           <input id="lockDriveClientId" type="text" placeholder="000000000000-exemplo.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
           <p class="field-help">Para o segundo aparelho: use a mesma senha, a mesma conta Google pessoal e o mesmo Client ID do primeiro aparelho. A ferramenta baixa o cofre existente, sem criar demonstração nova e sem gerar outra chave.</p>
           <button id="enterDriveVaultButton" class="button secondary large" type="button">Entrar com cofre existente do Drive</button>
+          <button id="showLockDriveRecoveryButton" class="button ghost large" type="button" aria-expanded="false" aria-controls="lockDriveRecoveryPanel">Não lembro a senha do Drive, usar chave de recuperação</button>
+          <section id="lockDriveRecoveryPanel" class="drive-recovery-panel" hidden aria-labelledby="lockDriveRecoveryTitle">
+            <h2 id="lockDriveRecoveryTitle">Recuperar cofre do Drive</h2>
+            <p class="field-help">Use a chave anotada fora dos aparelhos e defina uma nova senha. A mesma chave continua válida. Não envie a chave no chat. Se algo não conferir, nada será enviado.</p>
+            <label for="lockDriveRecoveryKey">Chave de recuperação</label>
+            <input id="lockDriveRecoveryKey" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
+            <label for="lockDriveNewPassword">Nova senha do cofre</label>
+            <input id="lockDriveNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
+            <label for="lockDriveNewPasswordConfirm">Confirmar nova senha</label>
+            <input id="lockDriveNewPasswordConfirm" type="password" autocomplete="new-password" minlength="8" placeholder="Repita a nova senha">
+            <button id="enterDriveRecoveryButton" class="button primary large" type="button">Recuperar cofre do Drive e entrar</button>
+            <p id="lockDriveRecoveryMessage" class="form-message" role="status" aria-live="polite"></p>
+          </section>
         </div>
-        <button id="showRecoveryButton" class="button ghost large" type="button">Esqueci a senha, usar chave de recuperação</button>
+        <button id="showRecoveryButton" class="button ghost large" type="button">Esqueci a senha deste aparelho, usar chave de recuperação</button>
         <p id="lockMessage" class="form-message" role="status" aria-live="polite"></p>
       </form>
 
@@ -50,7 +63,7 @@
       </section>
 
       <form id="recoveryForm" class="vault-form" hidden>
-        <h2>Recuperar acesso</h2>
+        <h2>Recuperar cofre deste aparelho</h2>
         <label for="recoveryKeyInput">Chave de recuperação</label>
         <input id="recoveryKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
         <label for="recoveryNewPassword">Nova senha do cofre</label>
@@ -75,7 +88,7 @@
         <div class="brand-mark small" aria-hidden="true">TP</div>
         <div>
           <strong>Tutoria PEI</strong>
-          <span>Protótipo fictício v0.2.4</span>
+          <span>Protótipo fictício v0.2.5</span>
         </div>
       </div>
 
@@ -342,7 +355,7 @@
             <h3>Cofre cifrado</h3>
             <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
             <dl class="definition-list">
-              <div><dt>Versão da ferramenta</dt><dd>v0.2.4</dd></div>
+              <div><dt>Versão da ferramenta</dt><dd>v0.2.5</dd></div>
               <div><dt>Código do cofre</dt><dd id="vaultCode">-</dd></div>
               <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
               <div><dt>Estado de envio</dt><dd id="syncPendingStatus">-</dd></div>
@@ -373,6 +386,20 @@
               <button id="syncDriveButton" class="button primary" type="button" aria-busy="false">Sincronizar agora</button>
             </div>
             <p id="driveMessage" class="form-message" role="status" aria-live="polite"></p>
+            <section id="driveRecoveryPanel" class="drive-recovery-panel" hidden aria-labelledby="driveRecoveryTitle">
+              <h4 id="driveRecoveryTitle">Recuperar cofre do Drive</h4>
+              <p class="field-help">A senha deste aparelho não abriu a cópia do Drive e nada foi enviado. Use a chave de recuperação anotada para definir uma nova senha, preservar suas alterações locais e sincronizar o mesmo cofre. A mesma chave continua válida. Não envie a chave no chat.</p>
+              <label for="driveRecoveryKey">Chave de recuperação</label>
+              <input id="driveRecoveryKey" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
+              <label for="driveNewPassword">Nova senha do cofre</label>
+              <input id="driveNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
+              <label for="driveNewPasswordConfirm">Confirmar nova senha</label>
+              <input id="driveNewPasswordConfirm" type="password" autocomplete="new-password" minlength="8" placeholder="Repita a nova senha">
+              <div class="button-row">
+                <button id="recoverDriveButton" class="button primary" type="button">Recuperar cofre do Drive e sincronizar</button>
+              </div>
+              <p id="driveRecoveryMessage" class="form-message" role="status" aria-live="polite"></p>
+            </section>
             <p class="field-help">Use somente sua conta Google pessoal. A permissão pedida é a pasta de dados deste aplicativo, não o Drive inteiro. Se aparecer mais de um arquivo de cofre, conta errada ou identidade diferente, a sincronização para sem sobrescrever.</p>
           </section>
 
@@ -618,6 +645,6 @@
   <section id="printArea" class="print-area" aria-hidden="true"></section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="app.js?v=0.2.4"></script>
+  <script type="module" src="app.js?v=0.2.5"></script>
 </body>
 </html>
