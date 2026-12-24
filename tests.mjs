@@ -970,8 +970,8 @@ await test("merge propaga exclusão lógica entre aparelhos sem ressuscitar tuto
   const local = seedFictionalState();
   const remote = structuredClone(local);
   const studentId = local.students[0].id;
-  remote.students[0].deletedAt = "2026-12-24T10:15:00.000Z";
-  remote.students[0].updatedAt = "2026-12-24T10:15:00.000Z";
+  remote.students[0].deletedAt = "2030-12-24T10:15:00.000Z";
+  remote.students[0].updatedAt = "2030-12-24T10:15:00.000Z";
 
   const merged = mergeStates(local, remote);
   const deleted = merged.students.find((student) => student.id === studentId);
