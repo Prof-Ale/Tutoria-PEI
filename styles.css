@@ -870,8 +870,8 @@ input, select, textarea { overflow-wrap: anywhere; }
   .document-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .main-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .nav-button { font-size: 0.72rem; }
+  .main-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .nav-button { font-size: 0.82rem; min-height: 44px; white-space: normal; }
   .document-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .document-definition div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
 }
