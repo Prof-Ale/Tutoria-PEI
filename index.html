@@ -8,7 +8,7 @@
   <title>Tutoria PEI: protótipo</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=0.2.7">
+  <link rel="stylesheet" href="styles.css?v=0.2.8">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -27,18 +27,21 @@
       <form id="vaultForm" class="vault-form">
         <p id="localVaultStatus" class="field-help">Verificando se já existe um cofre neste aparelho.</p>
         <label for="vaultPassword">Senha do cofre</label>
-        <input id="vaultPassword" name="password" type="password" autocomplete="current-password" minlength="8" required placeholder="Digite a senha do cofre">
+        <input id="vaultPassword" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" minlength="8" required placeholder="Digite a senha do cofre">
+        <button id="showVaultPasswordButton" class="button ghost" type="button" aria-pressed="false" aria-controls="vaultPassword">Mostrar senha</button>
+        <p id="singlePasswordHelp" class="field-help password-guidance"><strong>Senha única do cofre:</strong> use a mesma senha no laptop e no celular. Entrar pelo Drive não troca a senha. A recuperação com chave é só para quando a senha atual foi esquecida: ela define a senha que passa a valer no Drive e nos aparelhos sincronizados depois.</p>
         <p id="vaultFormHelp" class="field-help">Se este for o primeiro aparelho, a senha cria a demonstração e gera uma chave de recuperação. Se o cofre já existe no Drive, entre pelo cofre existente e não crie outro.</p>
         <button id="unlockButton" class="button primary large" type="submit">Abrir cofre deste aparelho</button>
         <div class="drive-entry-box">
           <label for="lockDriveClientId">Client ID OAuth do Drive pessoal</label>
           <input id="lockDriveClientId" type="text" placeholder="000000000000-exemplo.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
-          <p class="field-help">Para o segundo aparelho: use a mesma senha, a mesma conta Google pessoal e o mesmo Client ID do primeiro aparelho. A ferramenta baixa o cofre existente, sem criar demonstração nova e sem gerar outra chave.</p>
+          <p class="field-help">Para o segundo aparelho ou para um aparelho desatualizado: use a senha atual do cofre, a mesma conta Google pessoal e o mesmo Client ID. A ferramenta baixa o cofre existente, sem criar demonstração nova, sem gerar outra chave e sem trocar a senha.</p>
           <button id="enterDriveVaultButton" class="button secondary large" type="button">Entrar com cofre existente do Drive</button>
           <button id="showLockDriveRecoveryButton" class="button ghost large" type="button" aria-expanded="false" aria-controls="lockDriveRecoveryPanel">Não lembro a senha do Drive, usar chave de recuperação</button>
           <section id="lockDriveRecoveryPanel" class="drive-recovery-panel" hidden aria-labelledby="lockDriveRecoveryTitle">
             <h2 id="lockDriveRecoveryTitle">Recuperar cofre do Drive</h2>
-            <p class="field-help">Use a chave anotada fora dos aparelhos e defina uma nova senha. A mesma chave continua válida. Não envie a chave no chat. Se algo não conferir, nada será enviado.</p>
+            <p class="field-help">Use a chave anotada fora dos aparelhos somente se não lembrar a senha atual. A mesma chave continua válida. Não envie a chave no chat. Se algo não conferir, nada será enviado.</p>
+            <p class="password-reset-warning" role="note"><strong>Atenção:</strong> a nova senha vira a senha única de todos os aparelhos. A senha anterior deixa de abrir o Drive e os aparelhos depois que sincronizarem. No outro aparelho, entre pelo Drive com a nova senha, sem usar recuperação outra vez.</p>
             <label for="lockDriveRecoveryKey">Chave de recuperação</label>
             <input id="lockDriveRecoveryKey" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
             <label for="lockDriveNewPassword">Nova senha do cofre</label>
@@ -70,7 +73,7 @@
         <input id="recoveryKeyInput" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
         <label for="recoveryNewPassword">Nova senha do cofre</label>
         <input id="recoveryNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Nova senha com 8 ou mais caracteres">
-        <p class="field-help">A chave continua válida depois da troca de senha. Guarde a anotação fora dos aparelhos.</p>
+        <p class="field-help">A chave continua válida depois da troca de senha. Guarde a anotação fora dos aparelhos. Se o cofre já sincroniza, prefira entrar pelo Drive com a senha atual: recuperar aqui troca a senha local e a sincronização pode pedir recuperação do Drive depois.</p>
         <button id="recoverButton" class="button primary large" type="submit">Abrir com a chave e definir nova senha</button>
         <button id="cancelRecoveryButton" class="button ghost large" type="button">Voltar para a senha</button>
         <p id="recoveryMessage" class="form-message" role="status" aria-live="polite"></p>
@@ -90,7 +93,7 @@
         <div class="brand-mark small" aria-hidden="true">TP</div>
         <div>
           <strong>Tutoria PEI</strong>
-          <span>Protótipo fictício v0.2.7</span>
+          <span>Protótipo fictício v0.2.8</span>
         </div>
       </div>
 
@@ -357,7 +360,7 @@
             <h3>Cofre cifrado</h3>
             <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
             <dl class="definition-list">
-              <div><dt>Versão da ferramenta</dt><dd>v0.2.7</dd></div>
+              <div><dt>Versão da ferramenta</dt><dd>v0.2.8</dd></div>
               <div><dt>Código do cofre</dt><dd id="vaultCode">-</dd></div>
               <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
               <div><dt>Estado de envio</dt><dd id="syncPendingStatus">-</dd></div>
@@ -378,7 +381,7 @@
 
           <section class="panel">
             <h3>Google Drive pessoal</h3>
-            <p>A sincronização usa a pasta oculta de dados do aplicativo no seu Drive pessoal. Existe um único cofre: o segundo aparelho entra pelo cofre existente e adota a mesma chave de recuperação.</p>
+            <p>A sincronização usa a pasta oculta de dados do aplicativo no seu Drive pessoal. Existe um único cofre, uma senha única e uma chave de recuperação: o segundo aparelho entra pelo cofre existente com a mesma senha, sem trocar a senha e sem gerar outra chave.</p>
             <label>
               <span>Client ID OAuth</span>
               <input id="driveClientId" type="text" placeholder="000000000000-exemplo.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
@@ -390,7 +393,8 @@
             <p id="driveMessage" class="form-message" role="status" aria-live="polite"></p>
             <section id="driveRecoveryPanel" class="drive-recovery-panel" hidden aria-labelledby="driveRecoveryTitle">
               <h4 id="driveRecoveryTitle">Recuperar cofre do Drive</h4>
-              <p class="field-help">A senha deste aparelho não abriu a cópia do Drive e nada foi enviado. Use a chave de recuperação anotada para definir uma nova senha, preservar suas alterações locais e sincronizar o mesmo cofre. A mesma chave continua válida. Não envie a chave no chat.</p>
+              <p class="field-help">A senha deste aparelho não abriu a cópia do Drive e nada foi enviado. Se o outro aparelho já tem a senha atual, bloqueie e entre pelo Drive com ela, sem redefinir. Use a chave de recuperação somente se não lembrar a senha atual. A mesma chave continua válida. Não envie a chave no chat.</p>
+              <p class="password-reset-warning" role="note"><strong>Atenção:</strong> a nova senha vira a senha única de todos os aparelhos. A senha anterior deixa de abrir o Drive e os aparelhos depois que sincronizarem. No outro aparelho, entre pelo Drive com a nova senha, sem usar recuperação outra vez.</p>
               <label for="driveRecoveryKey">Chave de recuperação</label>
               <input id="driveRecoveryKey" type="text" autocomplete="off" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
               <label for="driveNewPassword">Nova senha do cofre</label>
@@ -661,6 +665,6 @@
   <section id="printArea" class="print-area" aria-hidden="true"></section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="app.js?v=0.2.7"></script>
+  <script type="module" src="app.js?v=0.2.8"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.2.7";
+export const APP_VERSION = "0.2.8";
 
 export const FIAP_SUBJECTS_EF = [
   "Arte", "Ciências", "Educação Financeira", "Educação Física", "Eletivas",
@@ -245,10 +245,41 @@ async function unwrapDataKey(credential, salt, wrapped, iterations = PBKDF2_ITER
   return new Uint8Array(raw);
 }
 
+export function normalizeVaultPassword(password = "") {
+  return String(password).normalize("NFC");
+}
+
+function passwordCandidates(password) {
+  const exact = String(password || "");
+  return [...new Set([exact, exact.normalize("NFC"), exact.normalize("NFD")])].filter(Boolean);
+}
+
 function assertPassword(password) {
-  if (!password || password.length < 8) {
+  if (!password || normalizeVaultPassword(password).length < 8) {
     throw new Error("A senha do cofre precisa ter pelo menos 8 caracteres.");
   }
+  return normalizeVaultPassword(password);
+}
+
+export function vaultEnvelopeDiagnostic(envelope) {
+  if (!envelope || typeof envelope !== "object") {
+    return { valid: false, code: "sem código", version: null, revision: null, updatedAt: null, hasRecovery: false };
+  }
+  const valid = envelope.format === VAULT_FORMAT
+    && Number.isFinite(Number(envelope.version))
+    && Boolean(envelope.kdf?.salt)
+    && Boolean(envelope.cipher?.iv)
+    && typeof envelope.ciphertext === "string"
+    && envelope.ciphertext.length > 0
+    && (Number(envelope.version) < 2 || Boolean(envelope.wraps?.password));
+  return {
+    valid,
+    code: vaultCode(envelope.vaultId || ""),
+    version: Number.isFinite(Number(envelope.version)) ? Number(envelope.version) : null,
+    revision: Number.isFinite(Number(envelope.revision)) ? Number(envelope.revision) : null,
+    updatedAt: typeof envelope.updatedAt === "string" ? envelope.updatedAt : null,
+    hasRecovery: Boolean(envelope.wraps?.recovery)
+  };
 }
 
 async function encryptWithDataKey(rawDataKey, state) {
@@ -275,8 +306,8 @@ async function decryptWithDataKey(rawDataKey, envelope) {
   return normalizeState(JSON.parse(decoder.decode(plaintext)));
 }
 
-export async function createVault(password, inputState) {
-  assertPassword(password);
+export async function createVault(passwordInput, inputState) {
+  const password = assertPassword(passwordInput);
   const state = normalizeState(inputState);
   if (!state.vaultId) state.vaultId = uid("cofre");
   const recoveryKey = await generateRecoveryKey();
@@ -306,8 +337,7 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
   if (!state.vaultId && session.vaultId) state.vaultId = session.vaultId;
   if (!session.vaultId && state.vaultId) session.vaultId = state.vaultId;
   if (session.kind === "legacy") {
-    const password = newPassword || session.password;
-    assertPassword(password);
+    const password = assertPassword(newPassword || session.password);
     const salt = newPassword ? globalThis.crypto.getRandomValues(new Uint8Array(16)) : base64ToBytes(session.salt);
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
     const key = await deriveKey(password, salt);
@@ -330,7 +360,7 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
     };
   }
   if (newPassword) {
-    assertPassword(newPassword);
+    newPassword = assertPassword(newPassword);
     const passwordSalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
     session.password = newPassword;
     session.passwordSalt = bytesToBase64(passwordSalt);
@@ -365,51 +395,55 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
 
 export async function unlockVaultEnvelope(password, envelope) {
   if (!envelope || envelope.format !== VAULT_FORMAT) throw new Error("Arquivo de cofre inválido.");
-  try {
-    if (envelope.version >= 2 && envelope.wraps?.password) {
-      const rawDataKey = await unwrapDataKey(
-        password,
-        base64ToBytes(envelope.kdf.salt),
-        envelope.wraps.password,
-        envelope.kdf.iterations
+  let lastError = null;
+  for (const candidate of passwordCandidates(password)) {
+    try {
+      if (envelope.version >= 2 && envelope.wraps?.password) {
+        const rawDataKey = await unwrapDataKey(
+          candidate,
+          base64ToBytes(envelope.kdf.salt),
+          envelope.wraps.password,
+          envelope.kdf.iterations
+        );
+        const state = await decryptWithDataKey(rawDataKey, envelope);
+        return {
+          state,
+          session: {
+            kind: "v2",
+            vaultId: envelope.vaultId || state.vaultId || null,
+            password: normalizeVaultPassword(candidate),
+            rawDataKey,
+            passwordSalt: envelope.kdf.salt,
+            recoverySalt: envelope.recoveryKdf.salt,
+            passwordWrap: structuredClone(envelope.wraps.password),
+            recoveryWrap: structuredClone(envelope.wraps.recovery),
+            hasRecovery: Boolean(envelope.wraps.recovery)
+          }
+        };
+      }
+      const salt = base64ToBytes(envelope.kdf.salt);
+      const key = await deriveKey(candidate, salt, envelope.kdf.iterations);
+      const plaintext = await globalThis.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: base64ToBytes(envelope.cipher.iv) },
+        key,
+        base64ToBytes(envelope.ciphertext)
       );
-      const state = await decryptWithDataKey(rawDataKey, envelope);
+      const state = normalizeState(JSON.parse(decoder.decode(plaintext)));
       return {
         state,
         session: {
-          kind: "v2",
+          kind: "legacy",
           vaultId: envelope.vaultId || state.vaultId || null,
-          password,
-          rawDataKey,
-          passwordSalt: envelope.kdf.salt,
-          recoverySalt: envelope.recoveryKdf.salt,
-          passwordWrap: structuredClone(envelope.wraps.password),
-          recoveryWrap: structuredClone(envelope.wraps.recovery),
-          hasRecovery: Boolean(envelope.wraps.recovery)
+          password: candidate,
+          salt: envelope.kdf.salt,
+          hasRecovery: false
         }
       };
+    } catch (error) {
+      lastError = error;
     }
-    const salt = base64ToBytes(envelope.kdf.salt);
-    const key = await deriveKey(password, salt, envelope.kdf.iterations);
-    const plaintext = await globalThis.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64ToBytes(envelope.cipher.iv) },
-      key,
-      base64ToBytes(envelope.ciphertext)
-    );
-    const state = normalizeState(JSON.parse(decoder.decode(plaintext)));
-    return {
-      state,
-      session: {
-        kind: "legacy",
-        vaultId: envelope.vaultId || state.vaultId || null,
-        password,
-        salt: envelope.kdf.salt,
-        hasRecovery: false
-      }
-    };
-  } catch {
-    throw new Error("Senha incorreta ou cofre danificado.");
   }
+  throw new Error("Senha incorreta ou cofre danificado.", { cause: lastError });
 }
 
 export async function recoverVaultEnvelope(recoveryKeyInput, envelope) {
@@ -447,8 +481,8 @@ export async function recoverVaultEnvelope(recoveryKeyInput, envelope) {
   }
 }
 
-export async function encryptState(password, state, existingSaltBase64 = null) {
-  assertPassword(password);
+export async function encryptState(passwordInput, state, existingSaltBase64 = null) {
+  const password = existingSaltBase64 ? passwordInput : assertPassword(passwordInput);
   if (existingSaltBase64) {
     return encryptStateWithSession({ kind: "legacy", password, salt: existingSaltBase64, hasRecovery: false }, state);
   }
@@ -2154,6 +2188,8 @@ export async function synchronizeVault({
     throw new VaultSyncError("sync-mode-invalid", "Modo de sincronização inválido. Nada foi enviado.");
   }
   const unifyLocal = mode === "unify-local";
+  if (password) password = normalizeVaultPassword(password);
+  if (newPassword) newPassword = normalizeVaultPassword(newPassword);
   const remoteRecovery = Boolean(recoveryKey) && !unifyLocal;
   if (unifyLocal) {
     if (!localState || !localSession) {
@@ -2165,7 +2201,7 @@ export async function synchronizeVault({
         "O cofre deste aparelho ainda não tem chave de recuperação ativa. Crie a chave deste aparelho antes de unificar. Nada foi enviado."
       );
     }
-    if (!password || (localSession.password && password !== localSession.password)) {
+    if (!password || (localSession.password && password !== normalizeVaultPassword(localSession.password))) {
       throw new VaultSyncError(
         "password-missing",
         "A senha atual deste aparelho é necessária para manter este cofre na unificação. Nada foi enviado."
@@ -2335,7 +2371,7 @@ export async function synchronizeVault({
       } catch {
         throw new VaultSyncError(
           "remote-password-mismatch",
-          "A senha deste aparelho não abriu o cofre do Drive. Nada foi enviado. Se você não lembra a senha original, use a chave de recuperação anotada para definir uma nova senha."
+          "A senha deste aparelho não abriu o cofre do Drive. Nada foi enviado. Existe uma senha única do cofre: se o outro aparelho já está com a senha atual, bloqueie aqui e use Entrar com cofre existente do Drive com essa mesma senha, sem redefinir. Só use a chave de recuperação se não lembrar a senha atual."
         );
       }
     }

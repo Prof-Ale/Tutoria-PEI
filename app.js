@@ -33,8 +33,9 @@ import {
   uid,
   unlockVaultEnvelope,
   vaultCode,
+  vaultEnvelopeDiagnostic,
   welcomingTemplate
-} from "./core.js?v=0.2.7";
+} from "./core.js?v=0.2.8";
 
 const VAULT_KEY = "tutoriaPeiPrototipoVaultV1";
 const DRIVE_CONFIG_KEY = "tutoriaPeiDriveClientId";
@@ -128,6 +129,39 @@ function setLockMessage(message = "") {
 
 function setDriveMessage(message = "") {
   $("#driveMessage").textContent = message;
+}
+
+function setMainPasswordVisibility(visible) {
+  const input = $("#vaultPassword");
+  if (input) input.type = visible ? "text" : "password";
+  const toggle = $("#showVaultPasswordButton");
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", visible ? "true" : "false");
+    toggle.textContent = visible ? "Ocultar senha" : "Mostrar senha";
+  }
+}
+
+function localVaultDiagnosticText() {
+  const raw = localStorage.getItem(VAULT_KEY);
+  if (!raw) return "";
+  try {
+    const diagnostic = vaultEnvelopeDiagnostic(JSON.parse(raw));
+    const updated = diagnostic.updatedAt
+      ? new Date(diagnostic.updatedAt).toLocaleString("pt-BR")
+      : "data não registrada";
+    return ` Diagnóstico sem segredo: cofre ${diagnostic.code}, envelope v${diagnostic.version ?? "?"}, revisão ${diagnostic.revision ?? "?"}, atualizado em ${updated}, estrutura ${diagnostic.valid ? "íntegra" : "incompleta"}.`;
+  } catch {
+    return " Diagnóstico sem segredo: a cópia local não pôde ser lida como envelope válido.";
+  }
+}
+
+function guideDriveEntryAfterLocalPasswordFailure(error) {
+  const message = "A senha digitada não abriu a cópia guardada neste aparelho. Confira com Mostrar senha, incluindo maiúsculas e acentos. Se você digitou a senha atual usada no outro aparelho, esta cópia local pode estar desatualizada: use Entrar com cofre existente do Drive com a mesma senha, sem criar cofre e sem redefinir a senha outra vez."
+    + localVaultDiagnosticText();
+  setLockMessage(message);
+  document.querySelector(".drive-entry-box")?.classList.add("is-guided");
+  $("#enterDriveVaultButton")?.focus();
+  return message;
 }
 
 function setDriveRecoveryPasswordVisibility(prefix, visible) {
@@ -298,14 +332,14 @@ function refreshLockScreenState() {
   const savedClientId = localStorage.getItem(DRIVE_CONFIG_KEY) || pairing?.clientId || "";
   $("#lockDriveClientId").value = savedClientId;
   $("#localVaultStatus").textContent = exists
-    ? "Já existe um cofre neste aparelho. Abra com a senha ou entre pelo cofre do Drive para substituir a demonstração local pelo cofre único."
-    : "Ainda não existe cofre neste aparelho. Se o cofre já foi criado no outro aparelho, entre pelo Drive. Só crie demonstração se este for o primeiro aparelho.";
+    ? "Já existe um cofre neste aparelho. Abra com a senha única ou, se esta cópia estiver desatualizada, entre pelo cofre do Drive com a senha atual para atualizar este aparelho sem trocar a senha." + localVaultDiagnosticText()
+    : "Ainda não existe cofre neste aparelho. Se o cofre já foi criado no outro aparelho, entre pelo Drive com a mesma senha. Só crie demonstração se este for o primeiro aparelho.";
   $("#unlockButton").textContent = exists
     ? "Abrir cofre deste aparelho"
     : "Criar cofre de demonstração neste aparelho";
   $("#vaultFormHelp").textContent = exists
-    ? "A senha abre somente o cofre guardado neste navegador. Para usar a mesma base do outro aparelho, use Entrar com cofre existente do Drive."
-    : "Criar demonstração gera uma chave de recuperação nova. No segundo aparelho, não crie outra: entre pelo cofre existente do Drive para manter a mesma chave.";
+    ? "Abrir cofre deste aparelho usa a cópia guardada neste navegador. Se ela estiver desatualizada, a senha atual do outro aparelho pode não abrir esta cópia: nesse caso, entre pelo Drive com a mesma senha, sem recuperação e sem redefinir."
+    : "Criar demonstração gera uma chave de recuperação nova. No segundo aparelho, não crie outra: entre pelo cofre existente do Drive com a mesma senha para manter a mesma chave.";
 }
 
 function hasPendingSync() {
@@ -430,6 +464,8 @@ function lockVault(message = "Cofre bloqueado.") {
   $("#recoverySavedCheck").checked = false;
   $("#confirmRecoveryButton").disabled = true;
   $("#vaultPassword").value = "";
+  setMainPasswordVisibility(false);
+  document.querySelector(".drive-entry-box")?.classList.remove("is-guided");
   $("#recoveryKeyInput").value = "";
   $("#recoveryNewPassword").value = "";
   clearDriveRecoveryFields();
@@ -458,6 +494,8 @@ async function persistState({ touch = true } = {}) {
 }
 
 function enterApp(message) {
+  setMainPasswordVisibility(false);
+  document.querySelector(".drive-entry-box")?.classList.remove("is-guided");
   $("#lockScreen").hidden = true;
   $("#appShell").hidden = false;
   $("#attendanceDate").value = todayIso();
@@ -488,7 +526,7 @@ async function unlockVault(password) {
   const unlocked = await unlockVaultEnvelope(password, envelope);
   state = normalizeState(unlocked.state);
   vaultSession = unlocked.session;
-  vaultPassword = password;
+  vaultPassword = unlocked.session.password || password;
   enterApp("Cofre aberto.");
 }
 
@@ -2064,7 +2102,7 @@ async function enterDriveVault() {
   const password = $("#vaultPassword").value;
   const clientId = $("#lockDriveClientId").value.trim();
   if (!password || password.length < 8) {
-    setLockMessage("Digite a mesma senha do cofre criada no primeiro aparelho.");
+    setLockMessage("Digite a senha atual e única do cofre, a mesma usada no outro aparelho. Entrar pelo Drive não troca a senha.");
     $("#vaultPassword").focus();
     return;
   }
@@ -2075,7 +2113,7 @@ async function enterDriveVault() {
   }
   if (hasLocalVault()) {
     const confirmed = window.confirm(
-      "Entrar pelo cofre do Drive substituirá o cofre de demonstração guardado neste navegador. Isso não apaga o arquivo do Drive. Se este aparelho tiver alterações fictícias ainda não sincronizadas, elas serão descartadas. Continuar?"
+      "Entrar pelo cofre do Drive atualizará este aparelho com o cofre único e substituirá a cópia local desatualizada. A senha não será trocada e o arquivo do Drive não será apagado. Se este aparelho tiver alterações fictícias ainda não sincronizadas, elas serão descartadas. Continuar?"
     );
     if (!confirmed) return;
   }
@@ -2084,7 +2122,7 @@ async function enterDriveVault() {
     const result = await runDriveVaultOperation({ mode: "entry", clientId, password });
     $("#vaultPassword").value = "";
     enterApp(`Cofre do Drive aberto neste aparelho. Código ${vaultCode(result.state.vaultId)}.`);
-    setDriveMessage(`Entrada concluída pelo cofre existente. Código ${vaultCode(result.state.vaultId)}. Nenhuma demonstração nova foi criada.`);
+    setDriveMessage(`Entrada concluída pelo cofre existente. Código ${vaultCode(result.state.vaultId)}. A senha única foi mantida, sem redefinição, e nenhuma demonstração nova foi criada.`);
   } catch (error) {
     console.error(error);
     setLockMessage(error.message || "Não foi possível entrar pelo cofre do Drive.");
@@ -2127,7 +2165,7 @@ async function enterDriveVaultWithRecovery() {
     $("#vaultPassword").value = "";
     hideDriveRecoveryPanels();
     enterApp(`Cofre do Drive recuperado neste aparelho. Código ${vaultCode(result.state.vaultId)}.`);
-    setDriveMessage(`Recuperação concluída. Nova senha definida e mesma chave de recuperação válida. Código ${vaultCode(result.state.vaultId)}. Nenhuma demonstração nova foi criada.`);
+    setDriveMessage(`Recuperação concluída. A nova senha agora é a senha única de todos os aparelhos e a mesma chave de recuperação continua válida. Código ${vaultCode(result.state.vaultId)}. No outro aparelho, entre pelo Drive com a nova senha, sem usar recuperação outra vez.`);
   } catch (error) {
     console.error(error);
     setLockMessage(error.message || "Não foi possível recuperar o cofre do Drive.");
@@ -2201,7 +2239,7 @@ async function recoverDriveAndSync() {
     renderAll();
     const summary = result.summary;
     setDriveMessage(
-      `Recuperação e sincronização concluídas e conferidas. Nova senha definida, mesma chave de recuperação válida. Cofre ${vaultCode(result.state.vaultId)}: ${summary.students} tutorados, ${summary.events} registros e ${summary.conflicts} conflitos preservados.`
+      `Recuperação e sincronização concluídas e conferidas. A nova senha agora é a senha única de todos os aparelhos e a mesma chave de recuperação continua válida. No outro aparelho, entre pelo Drive com a nova senha, sem usar recuperação outra vez. Cofre ${vaultCode(result.state.vaultId)}: ${summary.students} tutorados, ${summary.events} registros e ${summary.conflicts} conflitos preservados.`
     );
     showToast("Cofre do Drive recuperado e sincronizado.");
   } catch (error) {
@@ -2285,12 +2323,19 @@ function bindEvents() {
       await unlockVault(password);
       setLockMessage("");
     } catch (error) {
-      setLockMessage(error.message);
+      if (hasLocalVault() && /Senha incorreta ou cofre danificado/.test(error.message || "")) {
+        guideDriveEntryAfterLocalPasswordFailure(error);
+      } else {
+        setLockMessage(error.message);
+      }
     } finally {
       $("#unlockButton").disabled = false;
     }
   });
 
+  $("#showVaultPasswordButton").addEventListener("click", (event) => {
+    setMainPasswordVisibility(event.currentTarget.getAttribute("aria-pressed") !== "true");
+  });
   $("#enterDriveVaultButton").addEventListener("click", enterDriveVault);
   $("#showLockDriveRecoveryButton").addEventListener("click", () => {
     const panel = $("#lockDriveRecoveryPanel");

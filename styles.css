@@ -1038,8 +1038,28 @@ input, select, textarea { overflow-wrap: anywhere; }
 .password-match.is-mismatch { color: #9b2c2c; font-weight: 700; }
 .drive-recovery-panel .button.ghost { min-height: 44px; justify-self: start; }
 
-/* v0.2.7: unificação explícita mantendo o cofre deste aparelho */
+/* v0.2.8: unificação explícita mantendo o cofre deste aparelho */
 .drive-unify-panel { border-color: var(--warning, var(--line)); }
 .drive-unify-panel[hidden] { display: none; }
 .drive-unify-panel .check-row { align-items: flex-start; min-height: 44px; }
 .drive-unify-panel .check-row input { width: 1.5rem; height: 1.5rem; min-width: 1.5rem; min-height: 1.5rem; }
+
+/* v0.2.8: senha única e aparelho desatualizado */
+#showVaultPasswordButton { min-height: 44px; justify-self: start; }
+.password-guidance { line-height: 1.5; }
+.password-reset-warning {
+  margin: 0;
+  padding: 0.8rem;
+  border: 1px solid var(--warning, var(--line));
+  border-radius: 12px;
+  background: #fff8e6;
+  color: var(--text);
+  line-height: 1.5;
+}
+.drive-entry-box.is-guided {
+  outline: 3px solid var(--accent, #177245);
+  outline-offset: 3px;
+}
+.drive-entry-box.is-guided #enterDriveVaultButton {
+  box-shadow: 0 0 0 3px rgba(23, 114, 69, 0.22);
+}

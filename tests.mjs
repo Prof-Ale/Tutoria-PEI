@@ -29,8 +29,10 @@ import {
   seedFictionalState,
   studentMatchesSearch,
   synchronizeVault,
+  normalizeVaultPassword,
   unlockVaultEnvelope,
   vaultCode,
+  vaultEnvelopeDiagnostic,
   welcomingTemplate
 } from "./core.js";
 
@@ -1198,7 +1200,7 @@ function remoteVaultFile(envelope, vaultId, id = "arquivo-recuperacao") {
     version: "1",
     modifiedTime: "2026-12-24T16:00:00.000Z",
     size: String(JSON.stringify(envelope).length),
-    appProperties: { app: "tutoria-pei", vaultId, appVersion: "0.2.7" },
+    appProperties: { app: "tutoria-pei", vaultId, appVersion: "0.2.8" },
     envelope: structuredClone(envelope)
   };
 }
@@ -1581,7 +1583,7 @@ await test("unificação relê mudança concorrente segura e para se a nova cóp
         fake.files[0].envelope = structuredClone(third.envelope);
         fake.files[0].version = "2";
         fake.files[0].modifiedTime = "2026-12-24T17:31:00.000Z";
-        fake.files[0].appProperties = { app: "tutoria-pei", vaultId: third.state.vaultId, appVersion: "0.2.7" };
+        fake.files[0].appProperties = { app: "tutoria-pei", vaultId: third.state.vaultId, appVersion: "0.2.8" };
       }
     }
   );
@@ -1665,5 +1667,135 @@ await test("UI de unificação confirma substituição, mantém chave em erro lo
   assert.ok(clearSensitive.includes("clearDriveUnifyFields();"));
   assert.ok(clearSensitive.includes("hideDriveUnifyPanel();"));
 });
+
+await test("senha única: recuperação no celular, local desatualizado e entrada pelo Drive sem redefinir", async () => {
+  const composed = "senha-ação-123";
+  const decomposed = composed.normalize("NFD");
+  assert.notEqual(composed, decomposed);
+  assert.equal(normalizeVaultPassword(decomposed), composed);
+
+  const laptop = await createVault(composed, seedFictionalState());
+  const drive = fakeDrive([remoteVaultFile(laptop.envelope, laptop.state.vaultId, "arquivo-senha-unica")]);
+
+  // Celular recupera digitando visualmente a mesma senha, mas o teclado entrega
+  // acentos decompostos. A nova definição deve canonizar para NFC.
+  const phoneRecovery = await synchronizeVault({
+    mode: "entry",
+    recoveryKey: laptop.recoveryKey,
+    newPassword: decomposed,
+    drive
+  });
+  assert.equal(phoneRecovery.action, "recovered-entered");
+  assert.equal(phoneRecovery.session.password, composed);
+  assert.equal(drive.uploads, 1);
+  const remoteWrapAfterRecovery = structuredClone(drive.files[0].envelope.wraps.password);
+  const remoteSaltAfterRecovery = drive.files[0].envelope.kdf.salt;
+
+  // Envelope local antigo do laptop, anterior à recuperação, é diagnosticável
+  // sem segredo e continua íntegro; ele não é o envelope vigente do Drive.
+  const diagnostic = vaultEnvelopeDiagnostic(laptop.envelope);
+  assert.equal(diagnostic.valid, true);
+  assert.equal(diagnostic.code, vaultCode(laptop.state.vaultId));
+  assert.equal(diagnostic.version, 2);
+  assert.equal(diagnostic.hasRecovery, true);
+
+  // Entrada pelo Drive com a mesma senha adota o envelope íntegro, sem nova
+  // redefinição: wrap e salt remotos não mudam e não há upload desnecessário.
+  const uploadsBeforeEntry = drive.uploads;
+  const laptopEntry = await synchronizeVault({
+    mode: "entry",
+    password: composed,
+    pairedVaultId: laptop.state.vaultId,
+    drive
+  });
+  assert.equal(laptopEntry.action, "entered");
+  assert.equal(drive.uploads, uploadsBeforeEntry);
+  assert.deepEqual(drive.files[0].envelope.wraps.password, remoteWrapAfterRecovery);
+  assert.equal(drive.files[0].envelope.kdf.salt, remoteSaltAfterRecovery);
+  assert.deepEqual(laptopEntry.envelope.wraps.password, remoteWrapAfterRecovery);
+
+  // Simula gravar laptopEntry.envelope no localStorage, bloquear e reabrir local.
+  const reopenedLocal = await unlockVaultEnvelope(composed, laptopEntry.envelope);
+  assert.equal(reopenedLocal.state.vaultId, laptop.state.vaultId);
+  const reopenedWithDecomposed = await unlockVaultEnvelope(decomposed, laptopEntry.envelope);
+  assert.equal(reopenedWithDecomposed.session.password, composed);
+
+  // Sincronização seguinte laptop -> Drive -> celular mantém a mesma senha/wrap.
+  const laptopState = structuredClone(laptopEntry.state);
+  laptopState.events.push(recoveryEvent("evento-laptop-senha-unica", "Volta fictícia do laptop"));
+  laptopState.revision += 1;
+  const laptopSync = await synchronizeVault({
+    mode: "sync",
+    localState: laptopState,
+    localSession: reopenedLocal.session,
+    password: composed,
+    pairedVaultId: laptop.state.vaultId,
+    drive
+  });
+  assert.equal(laptopSync.action, "synchronized");
+  assert.deepEqual(drive.files[0].envelope.wraps.password, remoteWrapAfterRecovery);
+
+  const phoneSync = await synchronizeVault({
+    mode: "sync",
+    localState: phoneRecovery.state,
+    localSession: phoneRecovery.session,
+    password: decomposed,
+    pairedVaultId: laptop.state.vaultId,
+    drive
+  });
+  assert.equal(phoneSync.action, "synchronized");
+  assert.ok(phoneSync.state.events.some((event) => event.id === "evento-laptop-senha-unica"));
+  assert.deepEqual(drive.files[0].envelope.wraps.password, remoteWrapAfterRecovery);
+  const finalLocal = await unlockVaultEnvelope(composed, phoneSync.envelope);
+  assert.equal(finalLocal.state.vaultId, laptop.state.vaultId);
+});
+
+await test("UI v0.2.8 orienta senha única, mostrar senha e entrada pelo Drive sem redefinir", async () => {
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const index = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  const styles = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  const core = await readFile(new URL("./core.js", import.meta.url), "utf8");
+  for (const expected of [
+    'id="showVaultPasswordButton"',
+    'aria-pressed="false" aria-controls="vaultPassword">Mostrar senha',
+    "Senha única do cofre",
+    "use a mesma senha no laptop e no celular",
+    "Entrar pelo Drive não troca a senha",
+    "a nova senha vira a senha única de todos os aparelhos",
+    "No outro aparelho, entre pelo Drive com a nova senha, sem usar recuperação outra vez",
+    "aparelho desatualizado",
+    "sem trocar a senha e sem gerar outra chave"
+  ]) assert.ok(index.includes(expected), `index sem ${expected}`);
+  assert.equal((index.match(/password-reset-warning/g) || []).length, 2);
+  for (const expected of [
+    "function setMainPasswordVisibility",
+    "function localVaultDiagnosticText",
+    "function guideDriveEntryAfterLocalPasswordFailure",
+    "esta cópia local pode estar desatualizada",
+    "use Entrar com cofre existente do Drive com a mesma senha, sem criar cofre e sem redefinir a senha outra vez",
+    "Diagnóstico sem segredo",
+    'document.querySelector(".drive-entry-box")?.classList.add("is-guided")',
+    '$("#enterDriveVaultButton")?.focus()',
+    "A senha única foi mantida, sem redefinição",
+    "A nova senha agora é a senha única de todos os aparelhos",
+    "setMainPasswordVisibility(false)"
+  ]) assert.ok(app.includes(expected), `app sem ${expected}`);
+  for (const expected of [
+    "export function normalizeVaultPassword",
+    'normalize("NFC")',
+    'normalize("NFD")',
+    "export function vaultEnvelopeDiagnostic",
+    "Existe uma senha única do cofre",
+    "sem redefinir"
+  ]) assert.ok(core.includes(expected), `core sem ${expected}`);
+  assert.ok(styles.includes(".password-reset-warning"));
+  assert.ok(styles.includes(".drive-entry-box.is-guided"));
+  const failureGuide = app.slice(
+    app.indexOf("function guideDriveEntryAfterLocalPasswordFailure"),
+    app.indexOf("function setDriveRecoveryPasswordVisibility")
+  );
+  assert.ok(!failureGuide.includes("lockDriveClientId"), "guia não deve apagar nem trocar Client ID");
+});
+
 
 console.log(`\n${passed} testes passaram.`);
