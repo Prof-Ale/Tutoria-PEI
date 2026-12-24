@@ -937,6 +937,32 @@ await test("gerações acumulativas versionam, apontam anterior e identificam no
   assert.ok(!individual.fileName.includes("Marina"));
 });
 
+await test("merge repetido não duplica conflito já preservado entre aparelhos", () => {
+  const base = seedFictionalState();
+  const local = structuredClone(base);
+  const remote = structuredClone(base);
+  local.students[0].notes = "Registro atualizado no aparelho A.";
+  local.students[0].updatedAt = "2026-12-24T10:00:00.000Z";
+  remote.students[0].notes = "Registro atualizado no aparelho B.";
+  remote.students[0].updatedAt = "2026-12-24T10:05:00.000Z";
+
+  const firstMerge = mergeStates(local, remote);
+  const conflictsAfterFirstMerge = firstMerge.conflicts.filter((item) =>
+    item.collection === "students" && item.recordId === local.students[0].id
+  );
+  assert.equal(conflictsAfterFirstMerge.length, 1);
+
+  const secondMerge = mergeStates(firstMerge, remote);
+  const conflictsAfterSecondMerge = secondMerge.conflicts.filter((item) =>
+    item.collection === "students" && item.recordId === local.students[0].id
+  );
+  assert.equal(conflictsAfterSecondMerge.length, 1);
+  assert.equal(
+    secondMerge.students.find((student) => student.id === local.students[0].id).notes,
+    "Registro atualizado no aparelho B."
+  );
+});
+
 await test("merge preserva histórico de gerações dos dois aparelhos", () => {
   const base = seedFictionalState();
   const first = buildDocumentPackage(base, { scope: "todos", recipient: "gestao", format: "pdf", throughTerm: 2 }, "2026-12-23T12:00:00.000Z");
