@@ -1198,7 +1198,7 @@ function remoteVaultFile(envelope, vaultId, id = "arquivo-recuperacao") {
     version: "1",
     modifiedTime: "2026-12-24T16:00:00.000Z",
     size: String(JSON.stringify(envelope).length),
-    appProperties: { app: "tutoria-pei", vaultId, appVersion: "0.2.6" },
+    appProperties: { app: "tutoria-pei", vaultId, appVersion: "0.2.7" },
     envelope: structuredClone(envelope)
   };
 }
@@ -1409,7 +1409,7 @@ await test("recuperação mostra senhas, confere ao vivo e validação local nã
     'id="lockDrivePasswordMatch"',
     "Aguardando confirmação da nova senha."
   ]) assert.ok(index.includes(expected), `index sem ${expected}`);
-  assert.equal((index.match(/autocomplete="off" autocapitalize="none" spellcheck="false"/g) || []).length, 4);
+  assert.equal((index.match(/autocomplete="off" autocapitalize="none" spellcheck="false"/g) || []).length, 5);
   for (const expected of [
     "function setDriveRecoveryPasswordVisibility",
     "function updateDriveRecoveryPasswordMatch",
@@ -1425,6 +1425,245 @@ await test("recuperação mostra senhas, confere ao vivo e validação local nã
   assert.ok(!validationCatch.includes("clearDriveRecoveryFields"), "validação local não deve limpar a chave");
   const lockValidationCatch = app.slice(app.indexOf('recoveryInput = readDriveRecoveryInput("lockDrive")'), app.indexOf("if (hasLocalVault())", app.indexOf('recoveryInput = readDriveRecoveryInput("lockDrive")')));
   assert.ok(!lockValidationCatch.includes("clearDriveRecoveryFields"), "validação local da tela inicial não deve limpar a chave");
+});
+
+
+await test("unificação mantém cofre local, senha e chave do laptop sem mesclar remoto", async () => {
+  const laptopPassword = "senha-laptop-unifica";
+  const phonePassword = "senha-celular-unifica";
+  const laptop = await createVault(laptopPassword, seedFictionalState());
+  const phone = await createVault(phonePassword, seedFictionalState());
+  const localState = structuredClone(laptop.state);
+  localState.events.push(recoveryEvent("evento-local-unificacao", "Alteração local fictícia"));
+  localState.revision += 1;
+  const beforeLocal = structuredClone(localState);
+  const beforeSession = structuredClone(laptop.session);
+  const remoteState = structuredClone(phone.state);
+  remoteState.events.push(recoveryEvent("evento-remoto-unificacao", "Somente no celular fictício"));
+  remoteState.revision += 1;
+  const remoteEnvelope = await encryptStateWithSession(structuredClone(phone.session), remoteState);
+  const drive = fakeDrive([remoteVaultFile(remoteEnvelope, phone.state.vaultId, "arquivo-unificacao")]);
+
+  const result = await synchronizeVault({
+    mode: "unify-local",
+    localState,
+    localSession: laptop.session,
+    password: laptopPassword,
+    recoveryKey: phone.recoveryKey,
+    pairedVaultId: phone.state.vaultId,
+    drive
+  });
+
+  assert.equal(result.action, "unified-local");
+  assert.equal(result.unified, true);
+  assert.equal(drive.uploads, 1);
+  assert.equal(drive.files.length, 1);
+  assert.equal(drive.files[0].id, "arquivo-unificacao");
+  assert.equal(drive.files[0].appProperties.vaultId, laptop.state.vaultId);
+  assert.equal(result.state.vaultId, laptop.state.vaultId);
+  assert.equal(result.state.revision, beforeLocal.revision + 1);
+  assert.equal(result.state.lastSyncRevision, result.state.revision);
+  assert.ok(result.state.lastSyncAt);
+  assert.equal(result.state.lastBackupAt, result.state.lastSyncAt);
+  assert.ok(result.state.events.some((event) => event.id === "evento-local-unificacao"));
+  assert.ok(!result.state.events.some((event) => event.id === "evento-remoto-unificacao"));
+  assert.deepEqual(localState, beforeLocal);
+  assert.deepEqual(laptop.session, beforeSession);
+  assert.deepEqual(result.session.rawDataKey, laptop.session.rawDataKey);
+  assert.deepEqual(result.envelope.wraps.password, laptop.envelope.wraps.password);
+  assert.deepEqual(result.envelope.wraps.recovery, laptop.envelope.wraps.recovery);
+  const opened = await unlockVaultEnvelope(laptopPassword, drive.files[0].envelope);
+  assert.equal(opened.state.vaultId, laptop.state.vaultId);
+  const recovered = await recoverVaultEnvelope(laptop.recoveryKey, drive.files[0].envelope);
+  assert.equal(recovered.state.vaultId, laptop.state.vaultId);
+  await assert.rejects(() => unlockVaultEnvelope(phonePassword, drive.files[0].envelope), /Senha incorreta/);
+  await assert.rejects(() => recoverVaultEnvelope(phone.recoveryKey, drive.files[0].envelope), /incorreta|danificado/);
+});
+
+await test("unificação com chave errada, múltiplos arquivos ou cópia antiga não envia", async () => {
+  const laptop = await createVault("senha-laptop-bloqueios", seedFictionalState());
+  const phone = await createVault("senha-celular-bloqueios", seedFictionalState());
+  const third = await createVault("senha-terceiro-bloqueios", seedFictionalState());
+  const beforeLocal = structuredClone(laptop.state);
+
+  const wrongKeyDrive = fakeDrive([remoteVaultFile(phone.envelope, phone.state.vaultId, "arquivo-unifica-chave-errada")]);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "unify-local",
+      localState: laptop.state,
+      localSession: laptop.session,
+      password: "senha-laptop-bloqueios",
+      recoveryKey: third.recoveryKey,
+      drive: wrongKeyDrive
+    }),
+    /chave do outro aparelho não abriu/
+  );
+  assert.equal(wrongKeyDrive.uploads, 0);
+  assert.deepEqual(wrongKeyDrive.files[0].envelope, phone.envelope);
+
+  const multipleDrive = fakeDrive([
+    remoteVaultFile(phone.envelope, phone.state.vaultId, "arquivo-unifica-1"),
+    remoteVaultFile(phone.envelope, phone.state.vaultId, "arquivo-unifica-2")
+  ]);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "unify-local",
+      localState: laptop.state,
+      localSession: laptop.session,
+      password: "senha-laptop-bloqueios",
+      recoveryKey: phone.recoveryKey,
+      drive: multipleDrive
+    }),
+    /mais de um arquivo/
+  );
+  assert.equal(multipleDrive.uploads, 0);
+
+  const legacyEnvelope = await encryptStateWithSession(
+    { kind: "legacy", password: "senha-celular-bloqueios", salt: phone.envelope.kdf.salt, hasRecovery: false, vaultId: phone.state.vaultId },
+    phone.state
+  );
+  const legacyDrive = fakeDrive([remoteVaultFile(legacyEnvelope, phone.state.vaultId, "arquivo-unifica-legado")]);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "unify-local",
+      localState: laptop.state,
+      localSession: laptop.session,
+      password: "senha-laptop-bloqueios",
+      recoveryKey: phone.recoveryKey,
+      drive: legacyDrive
+    }),
+    /não tem chave de recuperação para provar posse/
+  );
+  assert.equal(legacyDrive.uploads, 0);
+  assert.deepEqual(laptop.state, beforeLocal);
+});
+
+await test("unificação relê mudança concorrente segura e para se a nova cópia não abrir", async () => {
+  const laptop = await createVault("senha-laptop-concorrencia", seedFictionalState());
+  const phone = await createVault("senha-celular-concorrencia", seedFictionalState());
+  let mutated = false;
+  const safeDrive = fakeDrive(
+    [remoteVaultFile(phone.envelope, phone.state.vaultId, "arquivo-unifica-concorrente")],
+    {
+      onList: async (fake) => {
+        if (fake.lists !== 2 || mutated) return;
+        mutated = true;
+        const changedState = structuredClone(phone.state);
+        changedState.events.push(recoveryEvent("evento-concorrente-unificacao", "Mudança remota fictícia"));
+        changedState.revision += 1;
+        fake.files[0].envelope = await encryptStateWithSession(structuredClone(phone.session), changedState);
+        fake.files[0].version = "2";
+        fake.files[0].modifiedTime = "2026-12-24T17:30:00.000Z";
+      }
+    }
+  );
+  const result = await synchronizeVault({
+    mode: "unify-local",
+    localState: laptop.state,
+    localSession: laptop.session,
+    password: "senha-laptop-concorrencia",
+    recoveryKey: phone.recoveryKey,
+    drive: safeDrive
+  });
+  assert.equal(result.attempts, 2);
+  assert.equal(safeDrive.uploads, 1);
+  assert.ok(!result.state.events.some((event) => event.id === "evento-concorrente-unificacao"));
+  assert.equal(safeDrive.files[0].appProperties.vaultId, laptop.state.vaultId);
+
+  const third = await createVault("senha-terceiro-concorrencia", seedFictionalState());
+  let replaced = false;
+  const unsafeDrive = fakeDrive(
+    [remoteVaultFile(phone.envelope, phone.state.vaultId, "arquivo-unifica-inseguro")],
+    {
+      onList: async (fake) => {
+        if (fake.lists !== 2 || replaced) return;
+        replaced = true;
+        fake.files[0].envelope = structuredClone(third.envelope);
+        fake.files[0].version = "2";
+        fake.files[0].modifiedTime = "2026-12-24T17:31:00.000Z";
+        fake.files[0].appProperties = { app: "tutoria-pei", vaultId: third.state.vaultId, appVersion: "0.2.7" };
+      }
+    }
+  );
+  const beforeLocal = structuredClone(laptop.state);
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "unify-local",
+      localState: laptop.state,
+      localSession: laptop.session,
+      password: "senha-laptop-concorrencia",
+      recoveryKey: phone.recoveryKey,
+      drive: unsafeDrive
+    }),
+    /chave do outro aparelho não abriu/
+  );
+  assert.equal(unsafeDrive.uploads, 0);
+  assert.deepEqual(unsafeDrive.files[0].envelope, third.envelope);
+  assert.deepEqual(laptop.state, beforeLocal);
+});
+
+await test("falha de upload na unificação preserva estado e sessão locais", async () => {
+  const laptop = await createVault("senha-laptop-upload", seedFictionalState());
+  const phone = await createVault("senha-celular-upload", seedFictionalState());
+  const beforeLocal = structuredClone(laptop.state);
+  const beforeSession = structuredClone(laptop.session);
+  const drive = fakeDrive(
+    [remoteVaultFile(phone.envelope, phone.state.vaultId, "arquivo-unifica-upload")],
+    { failUpload: true }
+  );
+  await assert.rejects(
+    () => synchronizeVault({
+      mode: "unify-local",
+      localState: laptop.state,
+      localSession: laptop.session,
+      password: "senha-laptop-upload",
+      recoveryKey: phone.recoveryKey,
+      drive
+    }),
+    /Falha simulada/
+  );
+  assert.equal(drive.uploads, 1);
+  assert.deepEqual(drive.files[0].envelope, phone.envelope);
+  assert.deepEqual(laptop.state, beforeLocal);
+  assert.deepEqual(laptop.session, beforeSession);
+});
+
+await test("UI de unificação confirma substituição, mantém chave em erro local e limpa no bloqueio", async () => {
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const index = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  const styles = await readFile(new URL("./styles.css", import.meta.url), "utf8");
+  for (const expected of [
+    'id="driveUnifyPanel"',
+    "Unificar cofres",
+    "mantém o cofre deste aparelho como oficial e substitui a cópia do Drive",
+    "Registros que só existem na cópia remota não serão mesclados",
+    'id="driveUnifyRecoveryKey"',
+    "Chave de recuperação do outro aparelho",
+    'id="driveUnifyConfirmCheck"',
+    "Confirmo substituir a cópia do Drive pelo cofre deste aparelho",
+    'id="unifyDriveButton"',
+    "Unificar mantendo este aparelho"
+  ]) assert.ok(index.includes(expected), `index sem ${expected}`);
+  for (const expected of [
+    "function clearDriveUnifyFields",
+    "function showDriveUnifyPanel",
+    "function isDriveIdentityError",
+    "async function unifyDriveVaults",
+    'mode: "unify-local"',
+    "substituirá a cópia do Drive pelo cofre deste aparelho",
+    "entre pelo cofre existente do Drive, sem criar chave nova",
+    "clearDriveUnifyFields();",
+    "hideDriveUnifyPanel();"
+  ]) assert.ok(app.includes(expected), `app sem ${expected}`);
+  assert.ok(styles.includes(".drive-unify-panel[hidden]"));
+  const validation = app.slice(
+    app.indexOf("async function unifyDriveVaults"),
+    app.indexOf("const confirmed = window.confirm", app.indexOf("async function unifyDriveVaults"))
+  );
+  assert.ok(!validation.includes("clearDriveUnifyFields"), "erro local da unificação não deve apagar a chave");
+  const clearSensitive = app.slice(app.indexOf("function clearSensitiveDom"), app.indexOf("function lockVault"));
+  assert.ok(clearSensitive.includes("clearDriveUnifyFields();"));
+  assert.ok(clearSensitive.includes("hideDriveUnifyPanel();"));
 });
 
 console.log(`\n${passed} testes passaram.`);

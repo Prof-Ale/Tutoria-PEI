@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.2.6";
+export const APP_VERSION = "0.2.7";
 
 export const FIAP_SUBJECTS_EF = [
   "Arte", "Ciências", "Educação Financeira", "Educação Física", "Eletivas",
@@ -2150,8 +2150,40 @@ export async function synchronizeVault({
   if (!drive?.listFiles || !drive?.download || !drive?.upload) {
     throw new VaultSyncError("drive-adapter-missing", "A sincronização não foi configurada corretamente.");
   }
-  const remoteRecovery = Boolean(recoveryKey);
-  if (remoteRecovery) {
+  if (!["sync", "entry", "unify-local"].includes(mode)) {
+    throw new VaultSyncError("sync-mode-invalid", "Modo de sincronização inválido. Nada foi enviado.");
+  }
+  const unifyLocal = mode === "unify-local";
+  const remoteRecovery = Boolean(recoveryKey) && !unifyLocal;
+  if (unifyLocal) {
+    if (!localState || !localSession) {
+      throw new VaultSyncError("vault-locked", "Abra o cofre deste aparelho antes de unificar. Nada foi enviado.");
+    }
+    if (localSession.kind !== "v2" || !localSession.rawDataKey || !localSession.recoveryWrap) {
+      throw new VaultSyncError(
+        "unify-local-session-invalid",
+        "O cofre deste aparelho ainda não tem chave de recuperação ativa. Crie a chave deste aparelho antes de unificar. Nada foi enviado."
+      );
+    }
+    if (!password || (localSession.password && password !== localSession.password)) {
+      throw new VaultSyncError(
+        "password-missing",
+        "A senha atual deste aparelho é necessária para manter este cofre na unificação. Nada foi enviado."
+      );
+    }
+    if (!recoveryKey) {
+      throw new VaultSyncError(
+        "remote-recovery-key-missing",
+        "Digite a chave de recuperação do outro aparelho para provar que a cópia do Drive é sua. Nada foi enviado."
+      );
+    }
+    if (localState.vaultId && localSession.vaultId && localState.vaultId !== localSession.vaultId) {
+      throw new VaultSyncError(
+        "vault-identity-mismatch",
+        "A identidade do cofre deste aparelho não confere. A unificação parou sem enviar nada."
+      );
+    }
+  } else if (remoteRecovery) {
     try {
       assertPassword(newPassword);
     } catch {
@@ -2185,6 +2217,12 @@ export async function synchronizeVault({
     }
 
     if (files.length === 0) {
+      if (unifyLocal) {
+        throw new VaultSyncError(
+          "remote-vault-not-found",
+          "Nenhum cofre foi encontrado nesta conta do Drive para unificar. Confira sua conta pessoal e o mesmo Client ID. Nada foi criado nem enviado."
+        );
+      }
       if (remoteRecovery) {
         throw new VaultSyncError(
           "remote-vault-not-found",
@@ -2253,7 +2291,7 @@ export async function synchronizeVault({
       );
     }
     const knownRemoteVaultId = declaredRemoteVaultId || appPropertyVaultId;
-    if (pairedVaultId && knownRemoteVaultId && pairedVaultId !== knownRemoteVaultId) {
+    if (!unifyLocal && pairedVaultId && knownRemoteVaultId && pairedVaultId !== knownRemoteVaultId) {
       throw new VaultSyncError(
         "paired-namespace-mismatch",
         "O cofre encontrado no Drive não é o cofre pareado com este aparelho. Confira a conta Google pessoal e o Client ID. Nada foi enviado."
@@ -2265,6 +2303,12 @@ export async function synchronizeVault({
         "Este aparelho e o Drive estão com cofres diferentes. A sincronização parou para não misturar bases. Nada foi enviado."
       );
     }
+    if (unifyLocal && (remoteEnvelope.version < 2 || !remoteEnvelope.wraps?.recovery)) {
+      throw new VaultSyncError(
+        "remote-recovery-unavailable",
+        "A cópia do Drive é antiga e não tem chave de recuperação para provar posse. A unificação parou sem enviar nada e o cofre deste aparelho continua intacto."
+      );
+    }
     if (mode === "sync" && remoteEnvelope.version < 2 && localSession?.kind === "v2") {
       throw new VaultSyncError(
         "legacy-remote-downgrade",
@@ -2273,14 +2317,16 @@ export async function synchronizeVault({
     }
 
     let unlocked;
-    if (remoteRecovery) {
-      phase("recuperando");
+    if (remoteRecovery || unifyLocal) {
+      phase(unifyLocal ? "conferindo-posse" : "recuperando");
       try {
         unlocked = await recoverVaultEnvelope(recoveryKey, remoteEnvelope);
       } catch {
         throw new VaultSyncError(
           "remote-recovery-key-invalid",
-          "A chave de recuperação não abriu o cofre do Drive. Confira a anotação e tente novamente. Nada foi enviado e a chave continua sendo a mesma."
+          unifyLocal
+            ? "A chave do outro aparelho não abriu a cópia do Drive. Confira a anotação e tente novamente. Nada foi enviado e o cofre deste aparelho continua intacto."
+            : "A chave de recuperação não abriu o cofre do Drive. Confira a anotação e tente novamente. Nada foi enviado e a chave continua sendo a mesma."
         );
       }
     } else {
@@ -2295,7 +2341,7 @@ export async function synchronizeVault({
     }
 
     const explicitRemoteVaultId = declaredRemoteVaultId || unlocked.state.vaultId || appPropertyVaultId || null;
-    if (pairedVaultId && explicitRemoteVaultId && pairedVaultId !== explicitRemoteVaultId) {
+    if (!unifyLocal && pairedVaultId && explicitRemoteVaultId && pairedVaultId !== explicitRemoteVaultId) {
       throw new VaultSyncError(
         "paired-namespace-mismatch",
         "O cofre encontrado no Drive não é o cofre pareado com este aparelho. Confira a conta Google pessoal e o Client ID. Nada foi enviado."
@@ -2308,18 +2354,33 @@ export async function synchronizeVault({
       );
     }
 
-    const remoteVaultId = explicitRemoteVaultId || pairedVaultId || localState?.vaultId || uid("cofre");
-    const remoteState = normalizeState(unlocked.state);
-    remoteState.vaultId = remoteVaultId;
-    const candidateSession = cloneVaultSession(unlocked.session);
-    candidateSession.vaultId = remoteVaultId;
-
-    phase("mesclando");
-    const candidate = mode === "entry"
-      ? remoteState
-      : mergeStates(localState, remoteState);
-    candidate.vaultId = remoteVaultId;
     const syncedAt = nowIso();
+    let candidate;
+    let candidateSession;
+    let remoteVaultId;
+    if (unifyLocal) {
+      // A abertura remota acima só prova posse. Registros remotos não são mesclados.
+      candidate = normalizeState(structuredClone(localState));
+      candidateSession = cloneVaultSession(localSession);
+      remoteVaultId = candidate.vaultId || candidateSession.vaultId || uid("cofre");
+      candidate.vaultId = remoteVaultId;
+      candidateSession.vaultId = remoteVaultId;
+      candidateSession.password = password;
+      candidate.revision = Math.max(1, Number(candidate.revision || 1)) + 1;
+      candidate.updatedAt = syncedAt;
+      phase("unificando");
+    } else {
+      remoteVaultId = explicitRemoteVaultId || pairedVaultId || localState?.vaultId || uid("cofre");
+      const remoteState = normalizeState(unlocked.state);
+      remoteState.vaultId = remoteVaultId;
+      candidateSession = cloneVaultSession(unlocked.session);
+      candidateSession.vaultId = remoteVaultId;
+      phase("mesclando");
+      candidate = mode === "entry"
+        ? remoteState
+        : mergeStates(localState, remoteState);
+      candidate.vaultId = remoteVaultId;
+    }
     candidate.lastSyncAt = syncedAt;
     candidate.lastSyncRevision = candidate.revision;
     candidate.lastBackupAt = syncedAt;
@@ -2329,7 +2390,8 @@ export async function synchronizeVault({
       remoteRecovery ? { newPassword } : {}
     );
 
-    const needsUpload = remoteRecovery
+    const needsUpload = unifyLocal
+      || remoteRecovery
       || mode === "sync"
       || !remoteEnvelope.vaultId
       || remoteFile.appProperties?.vaultId !== remoteVaultId;
@@ -2359,7 +2421,9 @@ export async function synchronizeVault({
       if (attempt < maxAttempts) continue;
       throw new VaultSyncError(
         "concurrent-remote-change",
-        "O cofre do Drive mudou durante a sincronização. Tente novamente para mesclar a versão mais recente."
+        unifyLocal
+          ? "A cópia do Drive mudou várias vezes durante a unificação. Nada foi sobrescrito. Confira o outro aparelho e tente novamente."
+          : "O cofre do Drive mudou durante a sincronização. Tente novamente para mesclar a versão mais recente."
       );
     }
 
@@ -2377,7 +2441,9 @@ export async function synchronizeVault({
         "O envio terminou, mas a conferência do Drive não confirmou um único arquivo de cofre. Revise antes de sincronizar de novo."
       );
     }
-    if (after[0].appProperties?.vaultId && after[0].appProperties.vaultId !== remoteVaultId) {
+    if ((unifyLocal && after[0].appProperties?.vaultId !== remoteVaultId)
+      || (!unifyLocal && after[0].appProperties?.vaultId && after[0].appProperties.vaultId !== remoteVaultId)
+      || (uploadedFile?.appProperties?.vaultId && uploadedFile.appProperties.vaultId !== remoteVaultId)) {
       throw new VaultSyncError(
         "remote-verification-failed",
         "O arquivo conferido no Drive não tem a identidade esperada do cofre. Revise antes de sincronizar de novo."
@@ -2389,10 +2455,13 @@ export async function synchronizeVault({
       session: candidateSession,
       envelope,
       remoteFile: uploadedFile || after[0],
-      action: remoteRecovery
-        ? (mode === "entry" ? "recovered-entered" : "recovered-synchronized")
-        : (mode === "entry" ? "entered" : "synchronized"),
+      action: unifyLocal
+        ? "unified-local"
+        : remoteRecovery
+          ? (mode === "entry" ? "recovered-entered" : "recovered-synchronized")
+          : (mode === "entry" ? "entered" : "synchronized"),
       recovered: remoteRecovery,
+      unified: unifyLocal,
       attempts: attempt,
       summary: syncSummary(candidate)
     };

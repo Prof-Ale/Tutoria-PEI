@@ -8,7 +8,7 @@
   <title>Tutoria PEI: protótipo</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=0.2.6">
+  <link rel="stylesheet" href="styles.css?v=0.2.7">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -90,7 +90,7 @@
         <div class="brand-mark small" aria-hidden="true">TP</div>
         <div>
           <strong>Tutoria PEI</strong>
-          <span>Protótipo fictício v0.2.6</span>
+          <span>Protótipo fictício v0.2.7</span>
         </div>
       </div>
 
@@ -357,7 +357,7 @@
             <h3>Cofre cifrado</h3>
             <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
             <dl class="definition-list">
-              <div><dt>Versão da ferramenta</dt><dd>v0.2.6</dd></div>
+              <div><dt>Versão da ferramenta</dt><dd>v0.2.7</dd></div>
               <div><dt>Código do cofre</dt><dd id="vaultCode">-</dd></div>
               <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
               <div><dt>Estado de envio</dt><dd id="syncPendingStatus">-</dd></div>
@@ -403,6 +403,18 @@
                 <button id="recoverDriveButton" class="button primary" type="button">Recuperar cofre do Drive e sincronizar</button>
               </div>
               <p id="driveRecoveryMessage" class="form-message" role="status" aria-live="polite"></p>
+            </section>
+            <section id="driveUnifyPanel" class="drive-recovery-panel drive-unify-panel" hidden aria-labelledby="driveUnifyTitle">
+              <h4 id="driveUnifyTitle">Unificar cofres</h4>
+              <p class="field-help">Este aparelho e o Drive estão com cofres diferentes. A unificação mantém o cofre deste aparelho como oficial e substitui a cópia do Drive por ele. Registros que só existem na cópia remota não serão mesclados.</p>
+              <p class="field-help">Use a chave de recuperação do outro aparelho, por exemplo a chave do celular, somente para provar que a cópia do Drive é sua. Se a chave não abrir a cópia remota, nada será enviado. Não envie a chave no chat.</p>
+              <label for="driveUnifyRecoveryKey">Chave de recuperação do outro aparelho</label>
+              <input id="driveUnifyRecoveryKey" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="TPEI-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX">
+              <label class="check-row"><input id="driveUnifyConfirmCheck" type="checkbox"> Confirmo substituir a cópia do Drive pelo cofre deste aparelho, sem mesclar registros que só existem na cópia remota.</label>
+              <div class="button-row">
+                <button id="unifyDriveButton" class="button primary" type="button" aria-busy="false">Unificar mantendo este aparelho</button>
+              </div>
+              <p id="driveUnifyMessage" class="form-message" role="status" aria-live="polite"></p>
             </section>
             <p class="field-help">Use somente sua conta Google pessoal. A permissão pedida é a pasta de dados deste aplicativo, não o Drive inteiro. Se aparecer mais de um arquivo de cofre, conta errada ou identidade diferente, a sincronização para sem sobrescrever.</p>
           </section>
@@ -649,6 +661,6 @@
   <section id="printArea" class="print-area" aria-hidden="true"></section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="app.js?v=0.2.6"></script>
+  <script type="module" src="app.js?v=0.2.7"></script>
 </body>
 </html>

@@ -34,7 +34,7 @@ import {
   unlockVaultEnvelope,
   vaultCode,
   welcomingTemplate
-} from "./core.js?v=0.2.6";
+} from "./core.js?v=0.2.7";
 
 const VAULT_KEY = "tutoriaPeiPrototipoVaultV1";
 const DRIVE_CONFIG_KEY = "tutoriaPeiDriveClientId";
@@ -197,6 +197,35 @@ function showDriveRecoveryPanel() {
   $("#driveRecoveryKey")?.focus();
 }
 
+function clearDriveUnifyFields({ clearMessage = true } = {}) {
+  const key = $("#driveUnifyRecoveryKey");
+  if (key) key.value = "";
+  const confirm = $("#driveUnifyConfirmCheck");
+  if (confirm) confirm.checked = false;
+  if (clearMessage) {
+    const message = $("#driveUnifyMessage");
+    if (message) message.textContent = "";
+  }
+}
+
+function hideDriveUnifyPanel() {
+  const panel = $("#driveUnifyPanel");
+  if (panel) panel.hidden = true;
+}
+
+function showDriveUnifyPanel() {
+  const panel = $("#driveUnifyPanel");
+  if (!panel) return;
+  const recoveryPanel = $("#driveRecoveryPanel");
+  if (recoveryPanel) recoveryPanel.hidden = true;
+  panel.hidden = false;
+  $("#driveUnifyRecoveryKey")?.focus();
+}
+
+function isDriveIdentityError(error) {
+  return error?.code === "vault-identity-mismatch" || error?.code === "paired-namespace-mismatch";
+}
+
 function showLockDriveRecoveryPanel() {
   const panel = $("#lockDriveRecoveryPanel");
   if (!panel) return;
@@ -352,7 +381,9 @@ function clearSensitiveDom() {
   $("#toast").classList.remove("show");
   setDriveMessage("");
   clearDriveRecoveryFields();
+  clearDriveUnifyFields();
   hideDriveRecoveryPanels();
+  hideDriveUnifyPanel();
   const docMessage = $("#docMessage");
   if (docMessage) docMessage.textContent = "";
   ["#fiapConfigMessage", "#fiapMessage"].forEach((selector) => {
@@ -402,7 +433,9 @@ function lockVault(message = "Cofre bloqueado.") {
   $("#recoveryKeyInput").value = "";
   $("#recoveryNewPassword").value = "";
   clearDriveRecoveryFields();
+  clearDriveUnifyFields();
   hideDriveRecoveryPanels();
+  hideDriveUnifyPanel();
   refreshLockScreenState();
   setLockMessage(message);
   $("#vaultPassword").focus();
@@ -1949,6 +1982,16 @@ function setSyncBusy(busy) {
   }
   const showRecoveryButton = $("#showLockDriveRecoveryButton");
   if (showRecoveryButton) showRecoveryButton.disabled = busy;
+  const unifyButton = $("#unifyDriveButton");
+  if (unifyButton) {
+    unifyButton.disabled = busy;
+    unifyButton.setAttribute("aria-busy", busy ? "true" : "false");
+    unifyButton.textContent = busy ? "Unificando cofres..." : "Unificar mantendo este aparelho";
+  }
+  ["#driveUnifyRecoveryKey", "#driveUnifyConfirmCheck"].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.disabled = busy;
+  });
   if (state) renderVaultInfo();
 }
 
@@ -1957,6 +2000,8 @@ function syncPhaseMessage(phase) {
     listando: "Conferindo se existe um único cofre no Drive pessoal...",
     baixando: "Baixando o cofre cifrado do Drive...",
     recuperando: "Conferindo a chave de recuperação no cofre do Drive...",
+    "conferindo-posse": "Conferindo a chave do outro aparelho na cópia do Drive...",
+    unificando: "Mantendo o cofre deste aparelho e preparando a substituição da cópia do Drive...",
     mesclando: "Mesclando registros sem apagar versões divergentes...",
     "conferindo-versao": "Conferindo se o Drive mudou durante a sincronização...",
     enviando: "Enviando somente o cofre cifrado...",
@@ -1976,12 +2021,12 @@ async function runDriveVaultOperation({ mode, clientId, password = null, recover
   setSyncBusy(true);
   try {
     driveAccessToken = await requestDriveToken(clientId, {
-      selectAccount: mode === "entry" || !pairedVaultId
+      selectAccount: mode === "entry" || mode === "unify-local" || !pairedVaultId
     });
     const result = await synchronizeVault({
       mode,
-      localState: mode === "sync" ? state : null,
-      localSession: mode === "sync" ? vaultSession : null,
+      localState: mode === "sync" || mode === "unify-local" ? state : null,
+      localSession: mode === "sync" || mode === "unify-local" ? vaultSession : null,
       password,
       recoveryKey,
       newPassword,
@@ -2118,6 +2163,7 @@ async function syncWithDrive() {
     renderAll();
     setDriveMessage(error.message || "Não foi possível sincronizar com o Drive. Suas alterações continuam neste aparelho.");
     if (error.code === "remote-password-mismatch") showDriveRecoveryPanel();
+    if (isDriveIdentityError(error)) showDriveUnifyPanel();
   }
 }
 
@@ -2163,9 +2209,69 @@ async function recoverDriveAndSync() {
     renderAll();
     setDriveMessage(error.message || "Não foi possível recuperar o cofre do Drive. Suas alterações continuam neste aparelho.");
     $("#driveRecoveryMessage").textContent = error.message || "Não foi possível recuperar o cofre do Drive.";
-    showDriveRecoveryPanel();
+    if (isDriveIdentityError(error)) showDriveUnifyPanel();
+    else showDriveRecoveryPanel();
   } finally {
     clearDriveRecoveryFields({ clearMessages: false });
+  }
+}
+
+async function unifyDriveVaults() {
+  if (!state || !vaultSession || !vaultPassword) {
+    setDriveMessage("Abra o cofre deste aparelho antes de unificar.");
+    return;
+  }
+  showDriveUnifyPanel();
+  const clientId = $("#driveClientId").value.trim();
+  if (!isValidDriveClientId(clientId)) {
+    $("#driveUnifyMessage").textContent = "Client ID inválido. Cole o identificador terminado em apps.googleusercontent.com. A chave foi mantida e nada foi enviado.";
+    $("#driveClientId").focus();
+    return;
+  }
+  const recoveryKey = $("#driveUnifyRecoveryKey").value.trim();
+  if (!recoveryKey) {
+    $("#driveUnifyMessage").textContent = "Digite a chave de recuperação do outro aparelho para provar que a cópia do Drive é sua. Nada foi enviado.";
+    $("#driveUnifyRecoveryKey").focus();
+    return;
+  }
+  if (!$("#driveUnifyConfirmCheck").checked) {
+    $("#driveUnifyMessage").textContent = "Confirme a substituição da cópia do Drive pelo cofre deste aparelho. A chave foi mantida e nada foi enviado.";
+    $("#driveUnifyConfirmCheck").focus();
+    return;
+  }
+  const confirmed = window.confirm(
+    "Unificar mantendo este aparelho substituirá a cópia do Drive pelo cofre deste aparelho. Registros que só existem na cópia remota não serão mesclados. A senha e a chave de recuperação deste aparelho continuarão valendo. Continuar?"
+  );
+  if (!confirmed) {
+    clearDriveUnifyFields();
+    $("#driveUnifyMessage").textContent = "Unificação cancelada. Nada foi enviado.";
+    return;
+  }
+  setDriveMessage("Abrindo login do Google para conferir a posse e unificar os cofres...");
+  try {
+    const result = await runDriveVaultOperation({
+      mode: "unify-local",
+      clientId,
+      password: vaultPassword,
+      recoveryKey
+    });
+    clearDriveUnifyFields();
+    hideDriveUnifyPanel();
+    hideDriveRecoveryPanels();
+    renderAll();
+    const summary = result.summary;
+    setDriveMessage(
+      `Unificação concluída e conferida. Cofre mantido: ${vaultCode(result.state.vaultId)}: ${summary.students} tutorados, ${summary.events} registros e ${summary.conflicts} conflitos preservados. No outro aparelho, entre pelo cofre existente do Drive, sem criar chave nova.`
+    );
+    showToast("Cofres unificados mantendo este aparelho.");
+  } catch (error) {
+    console.error(error);
+    renderAll();
+    setDriveMessage(error.message || "Não foi possível unificar os cofres. O cofre deste aparelho continua intacto.");
+    showDriveUnifyPanel();
+    $("#driveUnifyMessage").textContent = error.message || "Não foi possível unificar os cofres. Nada foi confirmado como enviado.";
+  } finally {
+    clearDriveUnifyFields({ clearMessage: false });
   }
 }
 
@@ -2319,6 +2425,7 @@ function bindEvents() {
   });
   $("#syncDriveButton").addEventListener("click", syncWithDrive);
   $("#recoverDriveButton").addEventListener("click", recoverDriveAndSync);
+  $("#unifyDriveButton").addEventListener("click", unifyDriveVaults);
   $("#resetDemoButton").addEventListener("click", () => {
     const confirmed = window.confirm("Apagar o cofre fictício deste navegador e o pareamento local? Isso não apaga backup exportado nem arquivo no Drive.");
     if (!confirmed) return;

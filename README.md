@@ -1,10 +1,10 @@
-# Tutoria PEI: protótipo v0.2.6
+# Tutoria PEI: protótipo v0.2.7
 
 Protótipo pessoal do Prof. Alê para acompanhar tutorados do PEI. Esta versão usa somente estudantes fictícios e serve para homologação da experiência, do cofre cifrado, do backup e da sincronização entre celular e laptop.
 
 Não cadastre aluno real neste protótipo. A base real de 2027 deve começar limpa, em cofre novo, depois da homologação completa.
 
-Estado em 24/12/2026: a v0.2.6 corrige a interface de recuperação do cofre do Drive após homologação real mostrar confirmação de senha divergente repetida. Os painéis permitem mostrar as senhas, indicam ao vivo se elas conferem e não apagam a chave longa em erro local de digitação. Ela preserva a recuperação pela chave, a FIAP homologada na v0.2.4, a navegação móvel, o conflito sem duplicação e a exclusão lógica sem ressurreição da PR #1. A homologação real da recuperação e da sincronização continua pendente.
+Estado em 24/12/2026: a v0.2.7 acrescenta unificação explícita quando laptop e Drive estão com cofres fictícios diferentes, mantendo o cofre deste aparelho como oficial. A chave do outro aparelho só prova posse da cópia remota, registros remotos não são mesclados e a cópia do Drive é substituída somente após confirmação expressa. Ela preserva Mostrar senhas e conferência ao vivo da v0.2.6, recuperação pela chave, FIAP homologada na v0.2.4, navegação móvel, conflito sem duplicação e exclusão lógica sem ressurreição da PR #1. A homologação real da unificação e da sincronização continua pendente.
 
 ## Princípio central herdado da v0.2.3
 
@@ -14,7 +14,7 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - O segundo aparelho entra pelo cofre existente do Drive.
 - O segundo aparelho não cria demonstração nova, não semeia dados fictícios e não gera outra chave de recuperação.
 - Celular e laptop mostram o mesmo código curto do cofre.
-- Se houver mais de um arquivo remoto, conta errada, Client ID inválido ou identidade diferente, a sincronização para sem sobrescrever.
+- Se houver mais de um arquivo remoto, conta errada, Client ID inválido ou identidade diferente, a sincronização comum para sem sobrescrever. Identidade diferente só pode ser resolvida pela unificação explícita descrita abaixo.
 
 ## O que já funciona
 
@@ -24,6 +24,7 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Entrada do segundo aparelho pelo cofre existente do Drive, adotando a sessão remota e a mesma chave de recuperação.
 - Painéis de recuperação com Mostrar senhas, indicador ao vivo de conferência e preservação da chave em erro local de confirmação.
 - Recuperação da cópia do Drive com a chave anotada quando a senha original foi esquecida: define nova senha, preserva identidade, chave de dados e chave de recuperação, mescla alterações locais e remotas e só envia depois das conferências de identidade e versão.
+- Unificação explícita de cofres diferentes mantendo este aparelho: exige cofre local aberto com chave ativa, senha atual, arquivo remoto único, chave do outro aparelho para abrir a cópia remota e confirmação expressa da substituição. Não mescla registros remotos, preserva identidade, senha, chave de dados e chave de recuperação locais e confere o arquivo único após o envio.
 - Sincronização transacional por candidato: em falha, o estado e a sessão locais anteriores são preservados.
 - Proteção contra clique duplo, sincronização simultânea, múltiplos arquivos remotos, conta pareada vazia, identidade diferente e mudança concorrente no Drive.
 - Estado visível de alterações pendentes de envio.
@@ -52,7 +53,7 @@ Existe um único cofre, com uma única identidade, uma única chave de dados e u
 - Service worker com navegação buscando rede primeiro e voltando ao cache quando offline. Arquivo único não tenta registrar service worker.
 - Auditoria pré-GitHub local e `.gitignore` para cofres, backups e arquivos de ciclo.
 
-## O que a v0.2.6 ainda não resolve
+## O que a v0.2.7 ainda não resolve
 
 Estes itens continuam para versão futura ou homologação posterior:
 
@@ -77,7 +78,7 @@ node tests.mjs
 node audit-pre-github.mjs .
 ```
 
-A suíte v0.2.6 cobre o núcleo anterior e acrescenta regressões para:
+A suíte v0.2.7 cobre o núcleo anterior e acrescenta regressões para:
 
 - busca por termos, prefixo, ordem e acento;
 - relatório fechado por padrão, telefone opcional e `details` legado bloqueado;
@@ -110,9 +111,14 @@ A suíte v0.2.6 cobre o núcleo anterior e acrescenta regressões para:
 - recuperação do Drive com senha local divergente, mesclagem sem perda, nova senha, mesma identidade, mesma chave de dados e mesma chave de recuperação;
 - entrada pelo Drive com chave de recuperação, sem seed e sem chave nova;
 - chave errada, identidade diferente e falha de upload sem enviar nem alterar o estado local;
-- painel de recuperação do Drive e limpeza dos campos sensíveis no bloqueio.
+- painel de recuperação do Drive e limpeza dos campos sensíveis no bloqueio;
+- unificação de cofres diferentes mantendo o local, sem mesclar registros remotos e preservando senha e chave locais;
+- chave remota errada, múltiplos arquivos e cópia antiga sem recuperação sem envio na unificação;
+- mudança concorrente segura relida e nova cópia que não abre com a mesma chave sem sobrescrever;
+- falha de upload na unificação sem alterar estado ou sessão locais;
+- painel de unificação com confirmação expressa, chave mantida em erro local e limpeza no bloqueio.
 
-A suíte reconciliada tem 48 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
+A suíte reconciliada tem 53 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
 
 ## Documentos acumulativos
 
@@ -146,8 +152,8 @@ No PDF, cada FIAP ocupa uma página A4 paisagem. Na planilha, cada tutorado ganh
 
 O capitão homologou este roteiro em 23/12/2026 e relatou todos ok: individual, todos, PDF, XLSX, celular e bloqueio. Faça novas conferências somente com dados fictícios.
 
-1. Abra a v0.2.6 local ou o arquivo único e crie ou abra a demonstração fictícia.
-2. Confira a versão v0.2.6 depois de abrir o cofre.
+1. Abra a v0.2.7 local ou o arquivo único e crie ou abra a demonstração fictícia.
+2. Confira a versão v0.2.7 depois de abrir o cofre.
 3. Em Nota e frequência, lance um 5º conceito fictício e confira que ele aparece na ficha sem virar tendência.
 4. Abra Documentos e gere PDF de todos para gestão. Confira capa, versão v1, resumo, FE 1, acompanhamento, frequência, notas com 5º conceito, registros compartilháveis e FE 2.
 5. Gere XLSX de todos para gestão e abra a planilha. Confira as abas e se não há telefone, endereço, restrito ou leitura do tutor.
@@ -171,13 +177,21 @@ A ferramenta baixa o envelope cifrado, confere arquivo único e identidade, abre
 
 Na tela inicial, **Não lembro a senha do Drive, usar chave de recuperação** permite entrar no cofre existente e definir nova senha sem criar demonstração nem gerar outra chave. Não envie senha nem chave de recuperação no chat.
 
+## Unificação de cofres diferentes
+
+Use somente quando a sincronização parar avisando que este aparelho e o Drive estão com cofres diferentes. Isso pode acontecer se o segundo aparelho criou uma demonstração própria em versão antiga, gerando outra identidade e outra chave.
+
+No aparelho que deve continuar oficial, por exemplo o laptop, abra o cofre e entre em Cofre e Drive. No painel **Unificar cofres**, digite a chave de recuperação do outro aparelho, por exemplo a chave do celular, marque a confirmação de substituição e toque em **Unificar mantendo este aparelho**. A ferramenta baixa a cópia remota, abre essa cópia com a chave informada para provar posse e, somente depois disso, substitui o mesmo arquivo do Drive pelo cofre deste aparelho.
+
+Registros que só existem na cópia remota não serão mesclados. A identidade, a senha, a chave de dados e a chave de recuperação deste aparelho continuam valendo. Chave errada, múltiplos arquivos, cópia antiga sem recuperação, mudança concorrente insegura ou falha de envio param sem confirmar substituição e preservam o cofre local. Depois da unificação, o outro aparelho deve entrar pelo cofre existente do Drive, sem criar demonstração nem chave nova. Não envie senha nem chave de recuperação no chat.
+
 ## Homologação real da sincronização publicada
 
 Faça somente com dados fictícios.
 
 ### No laptop
 
-1. Abra a v0.2.6 publicada no laptop e confirme a versão visível depois de abrir o cofre.
+1. Abra a v0.2.7 publicada no laptop e confirme a versão visível depois de abrir o cofre.
 2. Abra o cofre fictício existente ou crie a demonstração se este for o primeiro aparelho.
 3. Confira em Cofre e Drive: versão visível, código do cofre e estado de envio.
 4. Crie ou confira o tutorado fictício `Teste Sync Laptop 2212`, turma `TESTE`.
@@ -186,7 +200,7 @@ Faça somente com dados fictícios.
 
 ### No celular
 
-1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.6 depois de abrir o cofre.
+1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.7 depois de abrir o cofre.
 2. Na tela inicial, digite a mesma senha do cofre do laptop.
 3. Cole o mesmo Client ID usado no laptop.
 4. Toque em Entrar com cofre existente do Drive.
@@ -226,7 +240,7 @@ Checklist:
 1. Rodar `node tests.mjs` e `node audit-pre-github.mjs .`. Erro da auditoria bloqueia a publicação.
 2. Conferir que só entram código, documentação, testes e dados fictícios.
 3. Publicar `index.html`, `styles.css`, `app.js`, `core.js`, `manifest.webmanifest`, `icon.svg` e `sw.js` na mesma pasta.
-4. Confirmar cache `tutoria-pei-prototipo-v0.2.6` e arquivos com query `v=0.2.6`.
+4. Confirmar cache `tutoria-pei-prototipo-v0.2.7` e arquivos com query `v=0.2.7`.
 5. Abrir no laptop e no celular, confirmar versão visível e código do cofre.
 6. Repetir marcador ida e volta somente com dados fictícios.
 7. Só depois da homologação completa criar o cofre real limpo de 2027.
