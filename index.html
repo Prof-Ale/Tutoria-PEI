@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#123c33">
   <meta name="description" content="Protótipo da Tutoria PEI com dados fictícios, cofre cifrado e sincronização preparada para o Google Drive pessoal.">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com; connect-src 'self' https://www.googleapis.com https://accounts.google.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Tutoria PEI: protótipo</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=0.2.8">
+  <link rel="stylesheet" href="styles.css?v=0.2.9">
 </head>
 <body>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -29,7 +31,7 @@
         <label for="vaultPassword">Senha do cofre</label>
         <input id="vaultPassword" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" minlength="8" required placeholder="Digite a senha do cofre">
         <button id="showVaultPasswordButton" class="button ghost" type="button" aria-pressed="false" aria-controls="vaultPassword">Mostrar senha</button>
-        <p id="singlePasswordHelp" class="field-help password-guidance"><strong>Senha única do cofre:</strong> use a mesma senha no laptop e no celular. Entrar pelo Drive não troca a senha. A recuperação com chave é só para quando a senha atual foi esquecida: ela define a senha que passa a valer no Drive e nos aparelhos sincronizados depois.</p>
+        <p id="singlePasswordHelp" class="field-help password-guidance"><strong>Senha única do cofre:</strong> use a mesma senha no laptop e no celular. Prefira uma frase longa, fácil de lembrar e difícil de adivinhar. Entrar pelo Drive não troca a senha. A recuperação com chave é só para quando a senha atual foi esquecida: ela define a senha que passa a valer no Drive e nos aparelhos sincronizados depois.</p>
         <p id="vaultFormHelp" class="field-help">Se este for o primeiro aparelho, a senha cria a demonstração e gera uma chave de recuperação. Se o cofre já existe no Drive, entre pelo cofre existente e não crie outro.</p>
         <button id="unlockButton" class="button primary large" type="submit">Abrir cofre deste aparelho</button>
         <div class="drive-entry-box">
@@ -93,7 +95,7 @@
         <div class="brand-mark small" aria-hidden="true">TP</div>
         <div>
           <strong>Tutoria PEI</strong>
-          <span>Protótipo fictício v0.2.8</span>
+          <span>Protótipo fictício v0.2.9</span>
         </div>
       </div>
 
@@ -248,8 +250,8 @@
               </label>
               <label>Escopo
                 <select id="docScope">
+                  <option value="individual" selected>Individual</option>
                   <option value="todos">Todos os tutorados</option>
-                  <option value="individual">Individual</option>
                 </select>
               </label>
               <label>Tutorado
@@ -281,15 +283,15 @@
             <div class="document-blocks">
               <label class="check-row"><input type="checkbox" data-doc-block="guardian"> Responsável e canal de contato</label>
               <label class="check-row"><input type="checkbox" id="docGuardianPhone"> Incluir telefone do responsável, opt-in separado</label>
-              <label class="check-row"><input type="checkbox" data-doc-block="fiap" checked> FIAP por tutorado</label>
-              <label class="check-row"><input type="checkbox" data-doc-block="fe1" checked> FE 1, ficha individual</label>
-              <label class="check-row"><input type="checkbox" data-doc-block="acompanhamento" checked> Acompanhamento e ações em aberto</label>
-              <label class="check-row"><input type="checkbox" data-doc-block="attendance" checked> Frequência na tutoria</label>
-              <label class="check-row"><input type="checkbox" data-doc-block="grades" checked> Notas dos bimestres e 5º conceito</label>
-              <label class="check-row"><input type="checkbox" data-doc-block="events" checked> Registros permitidos</label>
-              <label class="check-row"><input type="checkbox" data-doc-block="collective" checked> FE 2, tutoria coletiva</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="fiap"> FIAP por tutorado</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="fe1"> FE 1, ficha individual</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="acompanhamento"> Acompanhamento e ações em aberto</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="attendance"> Frequência na tutoria</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="grades"> Notas dos bimestres e 5º conceito</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="events"> Registros permitidos</label>
+              <label class="check-row"><input type="checkbox" data-doc-block="collective"> FE 2, tutoria coletiva</label>
             </div>
-            <p class="field-help">Para a gestão, endereço, registros restritos, observações do tutor, leitura do tutor e details legado nunca entram. Telefone só entra com o opt-in acima. Para o tutor, os blocos selecionados podem incluir informações completas, inclusive restritas.</p>
+            <p class="field-help">O documento nasce fechado: nenhum bloco vem marcado. Marque somente o que este destinatário precisa receber. Para a gestão, endereço, registros restritos, observações do tutor, leitura do tutor e details legado nunca entram. Telefone só entra com o opt-in acima. Para o tutor, os blocos selecionados podem incluir informações completas, inclusive restritas.</p>
             <div class="button-row">
               <button id="generateDocumentButton" class="button primary" type="button">Gerar documento</button>
             </div>
@@ -360,7 +362,7 @@
             <h3>Cofre cifrado</h3>
             <p>Este navegador guarda somente o envelope cifrado. A senha não é guardada. O cofre bloqueia após 5 minutos sem uso.</p>
             <dl class="definition-list">
-              <div><dt>Versão da ferramenta</dt><dd>v0.2.8</dd></div>
+              <div><dt>Versão da ferramenta</dt><dd>v0.2.9</dd></div>
               <div><dt>Código do cofre</dt><dd id="vaultCode">-</dd></div>
               <div><dt>Revisão local</dt><dd id="vaultRevision">-</dd></div>
               <div><dt>Estado de envio</dt><dd id="syncPendingStatus">-</dd></div>
@@ -441,6 +443,31 @@
             <p id="recoveryStatus">Verificando se este cofre tem chave de recuperação.</p>
             <button id="createRecoveryButton" class="button secondary" type="button" hidden>Criar chave de recuperação para este cofre</button>
             <p class="field-help">A chave deve ficar anotada fora do celular e do laptop. Teste a recuperação somente com dados fictícios antes de usar base real.</p>
+          </section>
+
+          <section class="panel rotation-panel">
+            <h3>Rotacionar chaves após comprometimento</h3>
+            <p>Use somente se a senha ou a chave de recuperação pode ter vazado. A rotação gera nova chave de dados e nova chave de recuperação, recifra o cofre e substitui a cópia do Drive. Trocar só a senha não faz isso.</p>
+            <p class="password-reset-warning" role="note"><strong>Atenção:</strong> depois de rotacionar, apague backups antigos. cópias antigas continuam legíveis por quem tinha a senha ou a chave antiga, mesmo depois da rotação.</p>
+            <label for="rotationNewPassword">Nova senha do cofre, frase longa</label>
+            <input id="rotationNewPassword" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="12" placeholder="Frase longa nova, 12 ou mais caracteres">
+            <label for="rotationNewPasswordConfirm">Confirmar nova senha</label>
+            <input id="rotationNewPasswordConfirm" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="12" placeholder="Repita a frase longa nova">
+            <button id="rotationShowPasswords" class="button ghost" type="button" aria-pressed="false">Mostrar senhas</button>
+            <div class="button-row">
+              <button id="prepareRotationButton" class="button danger" type="button">Rotacionar chaves após comprometimento</button>
+            </div>
+            <section id="rotationConfirmPanel" class="drive-recovery-panel" hidden aria-labelledby="rotationConfirmTitle">
+              <h4 id="rotationConfirmTitle">Nova chave de recuperação</h4>
+              <p class="field-help">Anote a nova chave fora do celular e do laptop. A chave antiga deixa de abrir o cofre novo.</p>
+              <p id="rotationKeyOutput" class="recovery-key-output" aria-live="polite"></p>
+              <label class="check-row"><input id="rotationSavedCheck" type="checkbox"> Anotei a nova chave de recuperação em local seguro.</label>
+              <div class="button-row">
+                <button id="confirmRotationButton" class="button primary" type="button" disabled>Confirmar rotação e substituir a cópia do Drive</button>
+                <button id="cancelRotationButton" class="button ghost" type="button">Cancelar rotação</button>
+              </div>
+            </section>
+            <p id="rotationMessage" class="form-message" role="status" aria-live="polite"></p>
           </section>
 
           <section class="panel conflicts-panel">
@@ -665,6 +692,6 @@
   <section id="printArea" class="print-area" aria-hidden="true"></section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="app.js?v=0.2.8"></script>
+  <script type="module" src="app.js?v=0.2.9"></script>
 </body>
 </html>

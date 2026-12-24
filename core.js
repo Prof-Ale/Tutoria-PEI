@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.2.8";
+export const APP_VERSION = "0.2.9";
 
 export const FIAP_SUBJECTS_EF = [
   "Arte", "Ciências", "Educação Financeira", "Educação Física", "Eletivas",
@@ -109,16 +109,21 @@ export function normalizeStudentFiap(fiap = {}, student = {}) {
 }
 export const VAULT_FORMAT = "tutoria-pei-vault";
 export const VAULT_VERSION = 2;
-export const PBKDF2_ITERATIONS = 310000;
+export const PBKDF2_ITERATIONS = 600000;
+export const MAX_ENVELOPE_BYTES = 25 * 1024 * 1024;
+const MIN_PBKDF2_ITERATIONS = 100000;
+const MAX_PBKDF2_ITERATIONS = 2000000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export function uid(prefix = "id") {
-  const random = globalThis.crypto?.randomUUID
-    ? globalThis.crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  return `${prefix}-${random}`;
+  if (globalThis.crypto?.randomUUID) return `${prefix}-${globalThis.crypto.randomUUID()}`;
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${prefix}-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export function nowIso() {
@@ -228,8 +233,8 @@ async function importDataKey(rawKey) {
   return globalThis.crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
-async function wrapDataKey(rawDataKey, credential, salt) {
-  const wrappingKey = await deriveKey(credential, salt);
+async function wrapDataKey(rawDataKey, credential, salt, iterations = PBKDF2_ITERATIONS) {
+  const wrappingKey = await deriveKey(credential, salt, iterations);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, rawDataKey);
   return { iv: bytesToBase64(iv), ciphertext: bytesToBase64(new Uint8Array(ciphertext)) };
@@ -261,17 +266,64 @@ function assertPassword(password) {
   return normalizeVaultPassword(password);
 }
 
+function base64ByteLength(value) {
+  if (typeof value !== "string" || !value || value.length % 4 !== 0) return -1;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return -1;
+  try { return base64ToBytes(value).length; } catch { return -1; }
+}
+
+function validateKdf(kdf, { required = true } = {}) {
+  if (!kdf && !required) return;
+  if (!kdf || kdf.name !== "PBKDF2" || kdf.hash !== "SHA-256"
+    || !Number.isInteger(kdf.iterations)
+    || kdf.iterations < MIN_PBKDF2_ITERATIONS
+    || kdf.iterations > MAX_PBKDF2_ITERATIONS
+    || base64ByteLength(kdf.salt) !== 16) {
+    throw new Error("Arquivo de cofre inválido: parâmetros de derivação fora da faixa segura. Nada foi aberto.");
+  }
+}
+
+function validateWrap(wrap, { required = true } = {}) {
+  if (!wrap && !required) return;
+  if (!wrap || base64ByteLength(wrap.iv) !== 12 || base64ByteLength(wrap.ciphertext) !== 48) {
+    throw new Error("Arquivo de cofre inválido: parâmetros de proteção fora do formato esperado. Nada foi aberto.");
+  }
+}
+
+export function validateVaultEnvelope(envelope, { byteLength = null } = {}) {
+  const measured = byteLength ?? (() => {
+    try { return encoder.encode(JSON.stringify(envelope)).length; } catch { return MAX_ENVELOPE_BYTES + 1; }
+  })();
+  if (measured > MAX_ENVELOPE_BYTES) {
+    throw new Error("Arquivo de cofre grande demais para abrir com segurança. Confira se escolheu o backup certo. Nada foi aberto.");
+  }
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)
+    || envelope.format !== VAULT_FORMAT
+    || ![1, 2].includes(envelope.version)
+    || (envelope.vaultId !== null && envelope.vaultId !== undefined
+      && (typeof envelope.vaultId !== "string" || envelope.vaultId.length > 200))
+    || !Number.isInteger(envelope.revision) || envelope.revision < 1 || envelope.revision > 1000000000
+    || typeof envelope.updatedAt !== "string" || Number.isNaN(Date.parse(envelope.updatedAt))
+    || envelope.cipher?.name !== "AES-GCM"
+    || base64ByteLength(envelope.cipher?.iv) !== 12
+    || base64ByteLength(envelope.ciphertext) < 17) {
+    throw new Error("Arquivo de cofre inválido: parâmetros fora do formato esperado. Nada foi aberto.");
+  }
+  validateKdf(envelope.kdf);
+  if (envelope.version >= 2) {
+    validateKdf(envelope.recoveryKdf, { required: Boolean(envelope.wraps?.recovery) });
+    validateWrap(envelope.wraps?.password);
+    validateWrap(envelope.wraps?.recovery, { required: false });
+  }
+  return { valid: true, byteLength: measured };
+}
+
 export function vaultEnvelopeDiagnostic(envelope) {
   if (!envelope || typeof envelope !== "object") {
     return { valid: false, code: "sem código", version: null, revision: null, updatedAt: null, hasRecovery: false };
   }
-  const valid = envelope.format === VAULT_FORMAT
-    && Number.isFinite(Number(envelope.version))
-    && Boolean(envelope.kdf?.salt)
-    && Boolean(envelope.cipher?.iv)
-    && typeof envelope.ciphertext === "string"
-    && envelope.ciphertext.length > 0
-    && (Number(envelope.version) < 2 || Boolean(envelope.wraps?.password));
+  let valid = false;
+  try { valid = validateVaultEnvelope(envelope).valid; } catch { valid = false; }
   return {
     valid,
     code: vaultCode(envelope.vaultId || ""),
@@ -282,11 +334,23 @@ export function vaultEnvelopeDiagnostic(envelope) {
   };
 }
 
-async function encryptWithDataKey(rawDataKey, state) {
+function envelopeAdditionalData(metadata) {
+  return encoder.encode(JSON.stringify([
+    VAULT_FORMAT,
+    metadata.version,
+    metadata.vaultId || null,
+    metadata.revision,
+    metadata.updatedAt
+  ]));
+}
+
+async function encryptWithDataKey(rawDataKey, state, metadata = null) {
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const key = await importDataKey(rawDataKey);
+  const params = { name: "AES-GCM", iv };
+  if (metadata) params.additionalData = envelopeAdditionalData(metadata);
   const ciphertext = await globalThis.crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
+    params,
     key,
     encoder.encode(JSON.stringify(state))
   );
@@ -298,8 +362,10 @@ async function encryptWithDataKey(rawDataKey, state) {
 
 async function decryptWithDataKey(rawDataKey, envelope) {
   const key = await importDataKey(rawDataKey);
+  const params = { name: "AES-GCM", iv: base64ToBytes(envelope.cipher.iv) };
+  if (envelope.aad === 1) params.additionalData = envelopeAdditionalData(envelope);
   const plaintext = await globalThis.crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: base64ToBytes(envelope.cipher.iv) },
+    params,
     key,
     base64ToBytes(envelope.ciphertext)
   );
@@ -321,6 +387,8 @@ export async function createVault(passwordInput, inputState) {
     rawDataKey,
     passwordSalt: bytesToBase64(passwordSalt),
     recoverySalt: bytesToBase64(recoverySalt),
+    passwordIterations: PBKDF2_ITERATIONS,
+    recoveryIterations: PBKDF2_ITERATIONS,
     passwordWrap: await wrapDataKey(rawDataKey, password, passwordSalt),
     recoveryWrap: await wrapDataKey(rawDataKey, recoveryKey, recoverySalt),
     hasRecovery: true
@@ -341,22 +409,30 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
     const salt = newPassword ? globalThis.crypto.getRandomValues(new Uint8Array(16)) : base64ToBytes(session.salt);
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
     const key = await deriveKey(password, salt);
+    const metadata = {
+      version: 1,
+      vaultId: state.vaultId || session.vaultId || null,
+      updatedAt: state.updatedAt || nowIso(),
+      revision: state.revision || 1
+    };
     const ciphertext = await globalThis.crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
+      { name: "AES-GCM", iv, additionalData: envelopeAdditionalData(metadata) },
       key,
       encoder.encode(JSON.stringify(state))
     );
     session.password = password;
     session.salt = bytesToBase64(salt);
+    session.passwordIterations = PBKDF2_ITERATIONS;
     return {
       format: VAULT_FORMAT,
       version: 1,
-      vaultId: state.vaultId || session.vaultId || null,
+      aad: 1,
+      vaultId: metadata.vaultId,
       kdf: { name: "PBKDF2", hash: "SHA-256", iterations: PBKDF2_ITERATIONS, salt: session.salt },
       cipher: { name: "AES-GCM", iv: bytesToBase64(iv) },
       ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
-      updatedAt: state.updatedAt || nowIso(),
-      revision: state.revision || 1
+      updatedAt: metadata.updatedAt,
+      revision: metadata.revision
     };
   }
   if (newPassword) {
@@ -365,22 +441,30 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
     session.password = newPassword;
     session.passwordSalt = bytesToBase64(passwordSalt);
     session.passwordWrap = await wrapDataKey(session.rawDataKey, newPassword, passwordSalt);
+    session.passwordIterations = PBKDF2_ITERATIONS;
   }
-  const encrypted = await encryptWithDataKey(session.rawDataKey, state);
+  const metadata = {
+    version: VAULT_VERSION,
+    vaultId: state.vaultId || session.vaultId || null,
+    updatedAt: state.updatedAt || nowIso(),
+    revision: state.revision || 1
+  };
+  const encrypted = await encryptWithDataKey(session.rawDataKey, state, metadata);
   return {
     format: VAULT_FORMAT,
     version: VAULT_VERSION,
-    vaultId: state.vaultId || session.vaultId || null,
+    aad: 1,
+    vaultId: metadata.vaultId,
     kdf: {
       name: "PBKDF2",
       hash: "SHA-256",
-      iterations: PBKDF2_ITERATIONS,
+      iterations: session.passwordIterations || PBKDF2_ITERATIONS,
       salt: session.passwordSalt
     },
     recoveryKdf: {
       name: "PBKDF2",
       hash: "SHA-256",
-      iterations: PBKDF2_ITERATIONS,
+      iterations: session.recoveryIterations || PBKDF2_ITERATIONS,
       salt: session.recoverySalt
     },
     wraps: {
@@ -388,13 +472,13 @@ export async function encryptStateWithSession(session, state, { newPassword = nu
       recovery: structuredClone(session.recoveryWrap)
     },
     ...encrypted,
-    updatedAt: state.updatedAt || nowIso(),
-    revision: state.revision || 1
+    updatedAt: metadata.updatedAt,
+    revision: metadata.revision
   };
 }
 
 export async function unlockVaultEnvelope(password, envelope) {
-  if (!envelope || envelope.format !== VAULT_FORMAT) throw new Error("Arquivo de cofre inválido.");
+  validateVaultEnvelope(envelope);
   let lastError = null;
   for (const candidate of passwordCandidates(password)) {
     try {
@@ -414,7 +498,9 @@ export async function unlockVaultEnvelope(password, envelope) {
             password: normalizeVaultPassword(candidate),
             rawDataKey,
             passwordSalt: envelope.kdf.salt,
-            recoverySalt: envelope.recoveryKdf.salt,
+            recoverySalt: envelope.recoveryKdf?.salt || null,
+            passwordIterations: envelope.kdf.iterations,
+            recoveryIterations: envelope.recoveryKdf?.iterations || PBKDF2_ITERATIONS,
             passwordWrap: structuredClone(envelope.wraps.password),
             recoveryWrap: structuredClone(envelope.wraps.recovery),
             hasRecovery: Boolean(envelope.wraps.recovery)
@@ -423,8 +509,10 @@ export async function unlockVaultEnvelope(password, envelope) {
       }
       const salt = base64ToBytes(envelope.kdf.salt);
       const key = await deriveKey(candidate, salt, envelope.kdf.iterations);
+      const params = { name: "AES-GCM", iv: base64ToBytes(envelope.cipher.iv) };
+      if (envelope.aad === 1) params.additionalData = envelopeAdditionalData(envelope);
       const plaintext = await globalThis.crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: base64ToBytes(envelope.cipher.iv) },
+        params,
         key,
         base64ToBytes(envelope.ciphertext)
       );
@@ -436,6 +524,7 @@ export async function unlockVaultEnvelope(password, envelope) {
           vaultId: envelope.vaultId || state.vaultId || null,
           password: candidate,
           salt: envelope.kdf.salt,
+          passwordIterations: envelope.kdf.iterations,
           hasRecovery: false
         }
       };
@@ -447,7 +536,7 @@ export async function unlockVaultEnvelope(password, envelope) {
 }
 
 export async function recoverVaultEnvelope(recoveryKeyInput, envelope) {
-  if (!envelope || envelope.format !== VAULT_FORMAT) throw new Error("Arquivo de cofre inválido.");
+  validateVaultEnvelope(envelope);
   if (envelope.version < 2 || !envelope.wraps?.recovery) {
     throw new Error("Este cofre antigo ainda não tem chave de recuperação.");
   }
@@ -469,6 +558,8 @@ export async function recoverVaultEnvelope(recoveryKeyInput, envelope) {
         rawDataKey,
         passwordSalt: envelope.kdf.salt,
         recoverySalt: envelope.recoveryKdf.salt,
+        passwordIterations: envelope.kdf.iterations,
+        recoveryIterations: envelope.recoveryKdf.iterations,
         passwordWrap: structuredClone(envelope.wraps.password),
         recoveryWrap: structuredClone(envelope.wraps.recovery),
         hasRecovery: true,
@@ -476,9 +567,40 @@ export async function recoverVaultEnvelope(recoveryKeyInput, envelope) {
       }
     };
   } catch (error) {
-    if (error.message?.includes("Chave de recuperação")) throw error;
+    if (error.message?.includes("Chave de recuperação") || error.message?.includes("inválido")) throw error;
     throw new Error("Chave de recuperação incorreta ou cofre danificado.");
   }
+}
+
+export async function rotateVaultCredentials(inputState, newPasswordInput) {
+  const password = assertPassword(newPasswordInput);
+  const state = normalizeState(structuredClone(inputState));
+  if (!state.vaultId) state.vaultId = uid("cofre");
+  state.credentialEpoch = {
+    seq: (Number(state.credentialEpoch?.seq) || 0) + 1,
+    rotatedAt: nowIso()
+  };
+  state.revision = Math.max(1, Number(state.revision || 1)) + 1;
+  state.updatedAt = state.credentialEpoch.rotatedAt;
+  const recoveryKey = await generateRecoveryKey();
+  const rawDataKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const passwordSalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const recoverySalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const session = {
+    kind: "v2",
+    vaultId: state.vaultId,
+    password,
+    rawDataKey,
+    passwordSalt: bytesToBase64(passwordSalt),
+    recoverySalt: bytesToBase64(recoverySalt),
+    passwordIterations: PBKDF2_ITERATIONS,
+    recoveryIterations: PBKDF2_ITERATIONS,
+    passwordWrap: await wrapDataKey(rawDataKey, password, passwordSalt),
+    recoveryWrap: await wrapDataKey(rawDataKey, recoveryKey, recoverySalt),
+    hasRecovery: true
+  };
+  const envelope = await encryptStateWithSession(session, state);
+  return { envelope, recoveryKey, session, state };
 }
 
 export async function encryptState(passwordInput, state, existingSaltBase64 = null) {
@@ -498,7 +620,7 @@ export async function decryptEnvelope(password, envelope) {
 export function emptyState(deviceId = uid("aparelho")) {
   const now = nowIso();
   return {
-    schema: 4,
+    schema: 5,
     vaultId: uid("cofre"),
     createdAt: now,
     updatedAt: now,
@@ -507,6 +629,10 @@ export function emptyState(deviceId = uid("aparelho")) {
     lastBackupAt: null,
     lastSyncAt: null,
     lastSyncRevision: null,
+    cycleEpoch: { id: uid("ciclo"), seq: 0, startedAt: now },
+    credentialEpoch: { seq: 0, rotatedAt: null },
+    resolvedConflicts: [],
+    quarantineCount: 0,
     students: [],
     events: [],
     attendance: [],
@@ -530,27 +656,54 @@ export function composeEventDetails(event = {}) {
   return String(event.details || "").trim();
 }
 
+function textField(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+function normalizeRecordBase(record) {
+  const normalized = { ...record };
+  normalized.id = String(record.id);
+  for (const field of ["createdAt", "updatedAt", "deletedAt", "cycleEpochId"]) {
+    if (normalized[field] !== null && normalized[field] !== undefined) {
+      normalized[field] = textField(normalized[field]) || null;
+    }
+  }
+  return normalized;
+}
+
 function normalizeStudent(student = {}) {
-  const normalized = {
+  const normalized = normalizeRecordBase({
     guardianPreferredChannel: "",
     guardianPhoneUpdatedAt: "",
     ...student
-  };
+  });
+  for (const field of [
+    "name", "className", "birthDate", "guardianName", "guardianRelation", "guardianPhone",
+    "guardianPreferredChannel", "guardianPhoneUpdatedAt", "guardianEmail", "address",
+    "dream", "lifeProject", "strengths", "attentionPoints", "protagonism", "carePlan", "notes"
+  ]) normalized[field] = textField(normalized[field]);
   normalized.fiap = normalizeStudentFiap(student.fiap, normalized);
   return normalized;
 }
 
 export function normalizeEvent(event = {}) {
-  const normalized = {
+  const source = event && typeof event === "object" ? event : {};
+  const normalized = normalizeRecordBase({
     fact: "",
     report: "",
     tutorReading: "",
     nextStep: "",
     legacyDetails: "",
-    ...event
-  };
+    ...source
+  });
+  for (const field of [
+    "studentId", "type", "date", "title", "fact", "report", "tutorReading", "nextStep",
+    "details", "legacyDetails", "visibility", "status", "dueDate"
+  ]) normalized[field] = textField(normalized[field]);
   const composed = composeEventDetails(normalized);
-  const originalDetails = String(event.details || "").trim();
+  const originalDetails = String(source.details || "").trim();
   const hasStructuredText = [normalized.fact, normalized.report, normalized.tutorReading, normalized.nextStep]
     .some((text) => String(text || "").trim());
   if (hasStructuredText && originalDetails && originalDetails !== composed && !normalized.legacyDetails) {
@@ -560,13 +713,35 @@ export function normalizeEvent(event = {}) {
   return normalized;
 }
 
+function normalizeAttendance(record = {}) {
+  const normalized = normalizeRecordBase({ ...record });
+  for (const field of ["studentId", "date", "status", "note"]) normalized[field] = textField(normalized[field]);
+  return normalized;
+}
+
+function normalizeGrade(record = {}) {
+  const normalized = normalizeRecordBase({ ...record });
+  for (const field of ["studentId", "subject", "term", "note"]) normalized[field] = textField(normalized[field]);
+  if (typeof normalized.value !== "number" && typeof normalized.value !== "string") normalized.value = "";
+  return normalized;
+}
+
 function normalizeConflict(conflict = {}) {
   const normalized = { ...conflict };
+  normalized.id = String(conflict.id || "");
+  normalized.collection = textField(conflict.collection);
+  normalized.recordId = textField(conflict.recordId);
+  normalized.detectedAt = textField(conflict.detectedAt);
+  normalized.cycleEpochId = textField(conflict.cycleEpochId) || null;
   if (normalized.preservedVersion && typeof normalized.preservedVersion === "object") {
     if (normalized.collection === "events") {
       normalized.preservedVersion = normalizeEvent(normalized.preservedVersion);
     } else if (normalized.collection === "students") {
       normalized.preservedVersion = normalizeStudent(normalized.preservedVersion);
+    } else if (normalized.collection === "attendance") {
+      normalized.preservedVersion = normalizeAttendance(normalized.preservedVersion);
+    } else if (normalized.collection === "grades") {
+      normalized.preservedVersion = normalizeGrade(normalized.preservedVersion);
     } else {
       normalized.preservedVersion = structuredClone(normalized.preservedVersion);
     }
@@ -574,27 +749,122 @@ function normalizeConflict(conflict = {}) {
   return normalized;
 }
 
+function normalizeCycleEpoch(epoch, fallbackStartedAt) {
+  const source = epoch && typeof epoch === "object" ? epoch : {};
+  return {
+    id: typeof source.id === "string" && source.id ? source.id : "ciclo-inicial",
+    seq: Number.isInteger(source.seq) && source.seq >= 0 ? source.seq : 0,
+    startedAt: typeof source.startedAt === "string" && !Number.isNaN(Date.parse(source.startedAt))
+      ? source.startedAt
+      : (fallbackStartedAt || nowIso())
+  };
+}
+
+function normalizeResolvedConflicts(value) {
+  if (!Array.isArray(value)) return [];
+  const byKey = new Map();
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const normalized = {
+      conflictId: textField(item.conflictId),
+      collection: textField(item.collection),
+      recordId: textField(item.recordId),
+      preservedFingerprint: textField(item.preservedFingerprint),
+      resolvedAt: textField(item.resolvedAt) || nowIso(),
+      action: textField(item.action)
+    };
+    if (!normalized.conflictId && !normalized.preservedFingerprint) continue;
+    byKey.set(`${normalized.conflictId}|${normalized.collection}|${normalized.recordId}|${normalized.preservedFingerprint}`, normalized);
+  }
+  return [...byKey.values()];
+}
+
+function sanitizeCollection(value, normalizeItem, quarantine) {
+  if (!Array.isArray(value)) {
+    if (value !== undefined) quarantine.count += 1;
+    return [];
+  }
+  const byId = new Map();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)
+      || typeof item.id !== "string" || !item.id) {
+      quarantine.count += 1;
+      continue;
+    }
+    const normalized = normalizeItem(item);
+    const current = byId.get(normalized.id);
+    if (current) {
+      quarantine.count += 1;
+      const currentTime = Date.parse(current.updatedAt || current.createdAt || 0) || 0;
+      const nextTime = Date.parse(normalized.updatedAt || normalized.createdAt || 0) || 0;
+      if (nextTime >= currentTime) byId.set(normalized.id, normalized);
+    } else {
+      byId.set(normalized.id, normalized);
+    }
+  }
+  return [...byId.values()];
+}
+
 export function normalizeState(input = {}) {
-  const base = emptyState(input.deviceId || uid("aparelho"));
-  const state = { ...base, ...structuredClone(input || {}) };
-  state.schema = Math.max(4, Number(state.schema) || 1);
+  const source = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const base = emptyState(source.deviceId || uid("aparelho"));
+  const state = { ...base, ...structuredClone(source) };
+  state.schema = Math.max(5, Number(state.schema) || 1);
   state.vaultId = typeof state.vaultId === "string" && state.vaultId ? state.vaultId : null;
+  state.createdAt = textField(state.createdAt) || base.createdAt;
+  state.updatedAt = textField(state.updatedAt) || base.updatedAt;
+  state.revision = Number.isInteger(state.revision) && state.revision >= 1 ? state.revision : 1;
+  state.deviceId = textField(state.deviceId) || base.deviceId;
   state.lastSyncRevision = Number.isFinite(Number(state.lastSyncRevision)) && state.lastSyncRevision !== null
     ? Number(state.lastSyncRevision)
     : null;
-  state.students = Array.isArray(state.students) ? state.students : [];
-  state.events = Array.isArray(state.events) ? state.events : [];
-  state.attendance = Array.isArray(state.attendance) ? state.attendance : [];
-  state.grades = Array.isArray(state.grades) ? state.grades : [];
-  state.conflicts = Array.isArray(state.conflicts) ? state.conflicts : [];
+  state.cycleEpoch = normalizeCycleEpoch(state.cycleEpoch, state.createdAt);
+  state.credentialEpoch = {
+    seq: Number.isInteger(state.credentialEpoch?.seq) && state.credentialEpoch.seq >= 0
+      ? state.credentialEpoch.seq
+      : 0,
+    rotatedAt: textField(state.credentialEpoch?.rotatedAt) || null
+  };
+  state.resolvedConflicts = normalizeResolvedConflicts(state.resolvedConflicts);
+  const quarantine = { count: Number.isInteger(state.quarantineCount) && state.quarantineCount > 0 ? state.quarantineCount : 0 };
+  state.students = sanitizeCollection(state.students, normalizeStudent, quarantine);
+  state.events = sanitizeCollection(state.events, normalizeEvent, quarantine);
+  state.attendance = sanitizeCollection(state.attendance, normalizeAttendance, quarantine);
+  state.grades = sanitizeCollection(state.grades, normalizeGrade, quarantine);
+  state.conflicts = sanitizeCollection(state.conflicts, normalizeConflict, quarantine)
+    .filter((conflict) => {
+      const valid = ["students", "events", "attendance", "grades"].includes(conflict.collection)
+        && conflict.recordId
+        && conflict.preservedVersion
+        && typeof conflict.preservedVersion === "object";
+      if (!valid) quarantine.count += 1;
+      return valid;
+    });
   state.exportHistory = Array.isArray(state.exportHistory)
-    ? state.exportHistory.map(normalizeExportGeneration)
+    ? state.exportHistory
+      .filter((generation) => generation && typeof generation === "object")
+      .map(normalizeExportGeneration)
     : [];
   state.documentConfig = normalizeDocumentConfig(state.documentConfig);
-  state.students = state.students.map(normalizeStudent);
-  state.events = state.events.map(normalizeEvent);
-  state.conflicts = state.conflicts.map(normalizeConflict);
+  state.quarantineCount = quarantine.count;
   return state;
+}
+
+export function assertImportCompatible(currentInput, importedInput) {
+  const current = normalizeState(currentInput);
+  const imported = normalizeState(importedInput);
+  if (current.vaultId && imported.vaultId && current.vaultId !== imported.vaultId) {
+    throw new Error("Este backup é de outro cofre. A importação parou para não misturar bases.");
+  }
+  if (imported.cycleEpoch.seq < current.cycleEpoch.seq) {
+    throw new Error("Este backup é de um ciclo anterior ao ciclo limpo atual. A importação foi recusada para não ressuscitar tutorados e registros apagados.");
+  }
+  if (imported.cycleEpoch.seq === current.cycleEpoch.seq
+    && current.cycleEpoch.seq > 0
+    && imported.cycleEpoch.id !== current.cycleEpoch.id) {
+    throw new Error("Este backup pertence a outra limpeza de ciclo. A importação foi recusada para não misturar ciclos.");
+  }
+  return true;
 }
 
 export function foldSearchText(value = "") {
@@ -877,6 +1147,9 @@ export function seedFictionalState() {
       message: "Conflito fictício de demonstração: compare a ficha ativa com a versão preservada e escolha como resolver."
     }
   ];
+  for (const collection of ["students", "events", "attendance", "grades", "conflicts"]) {
+    for (const item of state[collection]) item.cycleEpochId = state.cycleEpoch.id;
+  }
   return normalizeState(state);
 }
 
@@ -1123,16 +1396,7 @@ export function gradeTermOrder(term = "") {
 }
 
 function normalizeDocumentBlocks(blocks = {}) {
-  const defaults = {
-    guardian: false,
-    fiap: true,
-    fe1: true,
-    acompanhamento: true,
-    attendance: true,
-    grades: true,
-    events: true,
-    collective: true
-  };
+  const defaults = Object.fromEntries(DOCUMENT_BLOCKS.map((block) => [block, false]));
   return Object.fromEntries(DOCUMENT_BLOCKS.map((block) => [
     block,
     typeof blocks?.[block] === "boolean" ? blocks[block] : defaults[block]
@@ -1193,6 +1457,7 @@ function normalizeExportGeneration(generation = {}) {
     fingerprints: generation.fingerprints && typeof generation.fingerprints === "object"
       ? structuredClone(generation.fingerprints)
       : {},
+    cycleEpochId: typeof generation.cycleEpochId === "string" ? generation.cycleEpochId : null,
     fileName: String(generation.fileName || "")
   };
 }
@@ -1553,6 +1818,7 @@ export function buildDocumentPackage(inputState, rawOptions = {}, generatedAt = 
     counts,
     changes,
     fingerprints,
+    cycleEpochId: state.cycleEpoch.id,
     students,
     collective,
     summary: {
@@ -1593,6 +1859,7 @@ export function registerDocumentGeneration(inputState, documentPackage) {
     counts: documentPackage.counts,
     changes: documentPackage.changes,
     fingerprints: documentPackage.fingerprints,
+    cycleEpochId: documentPackage.cycleEpochId || state.cycleEpoch.id,
     fileName: documentPackage.fileName
   });
   state.exportHistory = mergeExportHistory(state.exportHistory, [generation]);
@@ -2059,6 +2326,7 @@ export function resolveConflict(inputState, conflictId, action) {
   } else if (action === "use-preserved") {
     collection[index] = {
       ...structuredClone(conflict.preservedVersion),
+      cycleEpochId: state.cycleEpoch.id,
       updatedAt: nowIso()
     };
   } else if (action === "merge-texts") {
@@ -2067,10 +2335,24 @@ export function resolveConflict(inputState, conflictId, action) {
       merged[field] = mergeTextValues(merged[field], conflict.preservedVersion?.[field]);
     }
     if (conflict.collection === "events") merged.details = composeEventDetails(merged);
+    merged.cycleEpochId = state.cycleEpoch.id;
     merged.updatedAt = nowIso();
     collection[index] = merged;
   }
   state.conflicts = state.conflicts.filter((item) => item.id !== conflictId);
+  state.resolvedConflicts = normalizeResolvedConflicts([
+    ...(state.resolvedConflicts || []),
+    {
+      conflictId,
+      collection: conflict.collection,
+      recordId: conflict.recordId,
+      preservedFingerprint: documentFingerprint(conflict.preservedVersion || {}),
+      resolvedAt: nowIso(),
+      action
+    }
+  ]);
+  state.revision = Math.max(1, Number(state.revision || 1)) + 1;
+  state.updatedAt = nowIso();
   return normalizeState(state);
 }
 
@@ -2078,7 +2360,7 @@ function sameContent(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function mergeCollection(localItems = [], remoteItems = [], collection, conflicts) {
+function mergeCollection(localItems = [], remoteItems = [], collection, conflicts, resolutions = [], cycleEpoch = null) {
   const merged = new Map();
   for (const item of localItems) merged.set(item.id, structuredClone(item));
   for (const remote of remoteItems) {
@@ -2090,11 +2372,22 @@ function mergeCollection(localItems = [], remoteItems = [], collection, conflict
     if (sameContent(local, remote)) continue;
     const localTime = Date.parse(local.updatedAt || local.createdAt || 0);
     const remoteTime = Date.parse(remote.updatedAt || remote.createdAt || 0);
-    const winner = remoteTime > localTime ? remote : local;
+    const localDeleted = Boolean(local.deletedAt);
+    const remoteDeleted = Boolean(remote.deletedAt);
+    const winner = localDeleted !== remoteDeleted
+      ? (localDeleted ? local : remote)
+      : (remoteTime > localTime ? remote : local);
     const loser = winner === remote ? local : remote;
     merged.set(remote.id, structuredClone(winner));
     const keptUpdatedAt = winner.updatedAt || winner.createdAt || null;
     const preservedVersion = structuredClone(loser);
+    const preservedFingerprint = documentFingerprint(preservedVersion);
+    const alreadyResolved = resolutions.some((resolution) =>
+      resolution.collection === collection
+      && resolution.recordId === remote.id
+      && resolution.preservedFingerprint === preservedFingerprint
+    );
+    if (alreadyResolved) continue;
     const alreadyRecorded = conflicts.some((conflict) =>
       conflict.collection === collection &&
       conflict.recordId === remote.id &&
@@ -2106,6 +2399,7 @@ function mergeCollection(localItems = [], remoteItems = [], collection, conflict
         collection,
         recordId: remote.id,
         detectedAt: nowIso(),
+        cycleEpochId: cycleEpoch?.id || null,
         keptUpdatedAt,
         preservedVersion,
         message: "Versões diferentes do mesmo registro foram encontradas. A mais recente ficou ativa e a outra foi preservada para revisão."
@@ -2113,6 +2407,24 @@ function mergeCollection(localItems = [], remoteItems = [], collection, conflict
     }
   }
   return [...merged.values()];
+}
+
+function chooseCycleEpoch(local, remote) {
+  if (local.cycleEpoch.seq !== remote.cycleEpoch.seq) {
+    return local.cycleEpoch.seq > remote.cycleEpoch.seq ? local.cycleEpoch : remote.cycleEpoch;
+  }
+  if (local.cycleEpoch.id === remote.cycleEpoch.id) return local.cycleEpoch;
+  return String(local.cycleEpoch.startedAt) >= String(remote.cycleEpoch.startedAt)
+    ? local.cycleEpoch
+    : remote.cycleEpoch;
+}
+
+function belongsToCycle(item, epoch) {
+  if (!epoch || epoch.seq === 0) return true;
+  if (item?.cycleEpochId) return item.cycleEpochId === epoch.id;
+  const stamp = Date.parse(item?.createdAt || item?.generatedAt || item?.detectedAt || item?.updatedAt || "");
+  const barrier = Date.parse(epoch.startedAt || "");
+  return Number.isFinite(stamp) && Number.isFinite(barrier) && stamp >= barrier;
 }
 
 export function mergeStates(localInput, remoteInput) {
@@ -2124,12 +2436,30 @@ export function mergeStates(localInput, remoteInput) {
       "Os aparelhos estão com cofres diferentes. A mesclagem foi interrompida para não misturar bases."
     );
   }
+  const cycleEpoch = chooseCycleEpoch(local, remote);
+  const resolutions = normalizeResolvedConflicts([
+    ...(local.resolvedConflicts || []),
+    ...(remote.resolvedConflicts || [])
+  ]);
+  const resolvedIds = new Set(resolutions.map((item) => item.conflictId).filter(Boolean));
+  const resolvedFingerprints = new Set(resolutions.map((item) =>
+    `${item.collection}|${item.recordId}|${item.preservedFingerprint}`));
   const conflicts = [...new Map(
-    [...(local.conflicts || []), ...(remote.conflicts || [])].map((conflict) => [conflict.id, structuredClone(conflict)])
+    [...(local.conflicts || []), ...(remote.conflicts || [])]
+      .filter((conflict) => belongsToCycle(conflict, cycleEpoch))
+      .filter((conflict) => !resolvedIds.has(conflict.id))
+      .filter((conflict) => !resolvedFingerprints.has(
+        `${conflict.collection}|${conflict.recordId}|${documentFingerprint(conflict.preservedVersion || {})}`
+      ))
+      .map((conflict) => [conflict.id, structuredClone(conflict)])
   ).values()];
+  const filterCycle = (items) => items.filter((item) => belongsToCycle(item, cycleEpoch));
+  const credentialEpoch = (local.credentialEpoch.seq >= remote.credentialEpoch.seq
+    ? local.credentialEpoch
+    : remote.credentialEpoch);
   const merged = {
     ...structuredClone(local),
-    schema: Math.max(4, local.schema || 1, remote.schema || 1),
+    schema: Math.max(5, local.schema || 1, remote.schema || 1),
     vaultId: remote.vaultId || local.vaultId || null,
     createdAt: [local.createdAt, remote.createdAt].filter(Boolean).sort()[0] || nowIso(),
     updatedAt: nowIso(),
@@ -2137,11 +2467,18 @@ export function mergeStates(localInput, remoteInput) {
     lastBackupAt: [local.lastBackupAt, remote.lastBackupAt].filter(Boolean).sort().at(-1) || null,
     lastSyncAt: [local.lastSyncAt, remote.lastSyncAt].filter(Boolean).sort().at(-1) || null,
     lastSyncRevision: null,
-    students: mergeCollection(local.students, remote.students, "students", conflicts),
-    events: mergeCollection(local.events, remote.events, "events", conflicts),
-    attendance: mergeCollection(local.attendance, remote.attendance, "attendance", conflicts),
-    grades: mergeCollection(local.grades, remote.grades, "grades", conflicts),
-    exportHistory: mergeExportHistory(local.exportHistory, remote.exportHistory),
+    cycleEpoch,
+    credentialEpoch,
+    resolvedConflicts: resolutions,
+    quarantineCount: Math.max(local.quarantineCount || 0, remote.quarantineCount || 0),
+    students: mergeCollection(filterCycle(local.students), filterCycle(remote.students), "students", conflicts, resolutions, cycleEpoch),
+    events: mergeCollection(filterCycle(local.events), filterCycle(remote.events), "events", conflicts, resolutions, cycleEpoch),
+    attendance: mergeCollection(filterCycle(local.attendance), filterCycle(remote.attendance), "attendance", conflicts, resolutions, cycleEpoch),
+    grades: mergeCollection(filterCycle(local.grades), filterCycle(remote.grades), "grades", conflicts, resolutions, cycleEpoch),
+    exportHistory: mergeExportHistory(
+      filterCycle(local.exportHistory),
+      filterCycle(remote.exportHistory)
+    ),
     documentConfig: String(remote.documentConfig?.updatedAt || "") > String(local.documentConfig?.updatedAt || "")
       ? normalizeDocumentConfig(remote.documentConfig)
       : normalizeDocumentConfig(local.documentConfig),
@@ -2177,6 +2514,8 @@ export async function synchronizeVault({
   recoveryKey = null,
   newPassword = null,
   pairedVaultId = null,
+  localRevisionFloor = null,
+  allowRollback = false,
   drive,
   maxAttempts = 3,
   onPhase = null
@@ -2184,14 +2523,22 @@ export async function synchronizeVault({
   if (!drive?.listFiles || !drive?.download || !drive?.upload) {
     throw new VaultSyncError("drive-adapter-missing", "A sincronização não foi configurada corretamente.");
   }
-  if (!["sync", "entry", "unify-local"].includes(mode)) {
+  if (!["sync", "entry", "unify-local", "rotate-replace"].includes(mode)) {
     throw new VaultSyncError("sync-mode-invalid", "Modo de sincronização inválido. Nada foi enviado.");
   }
   const unifyLocal = mode === "unify-local";
+  const rotateReplace = mode === "rotate-replace";
   if (password) password = normalizeVaultPassword(password);
   if (newPassword) newPassword = normalizeVaultPassword(newPassword);
-  const remoteRecovery = Boolean(recoveryKey) && !unifyLocal;
-  if (unifyLocal) {
+  const remoteRecovery = Boolean(recoveryKey) && !unifyLocal && !rotateReplace;
+  if (rotateReplace) {
+    if (!localState || !localSession || localSession.kind !== "v2" || !localSession.rawDataKey) {
+      throw new VaultSyncError("vault-locked", "Abra o cofre e conclua a rotação antes de substituir a cópia do Drive. Nada foi enviado.");
+    }
+    if (!password || (localSession.password && password !== normalizeVaultPassword(localSession.password))) {
+      throw new VaultSyncError("password-missing", "A nova senha da rotação é necessária para substituir a cópia do Drive. Nada foi enviado.");
+    }
+  } else if (unifyLocal) {
     if (!localState || !localSession) {
       throw new VaultSyncError("vault-locked", "Abra o cofre deste aparelho antes de unificar. Nada foi enviado.");
     }
@@ -2231,7 +2578,7 @@ export async function synchronizeVault({
   } else if (!password) {
     throw new VaultSyncError("password-missing", "Abra o cofre antes de sincronizar.");
   }
-  if (mode === "sync" && (!localState || !localSession)) {
+  if ((mode === "sync" || rotateReplace) && (!localState || !localSession)) {
     throw new VaultSyncError("vault-locked", "Abra o cofre antes de sincronizar.");
   }
 
@@ -2314,8 +2661,23 @@ export async function synchronizeVault({
     const versionBefore = remoteFileVersion(remoteFile);
     phase("baixando");
     const remoteEnvelope = await drive.download(remoteFile);
-    if (!remoteEnvelope || remoteEnvelope.format !== VAULT_FORMAT) {
-      throw new VaultSyncError("remote-envelope-invalid", "O arquivo encontrado no Drive não é um cofre válido. Nada foi enviado.");
+    try {
+      validateVaultEnvelope(remoteEnvelope, {
+        byteLength: Number(remoteFile.size) > 0 ? Number(remoteFile.size) : null
+      });
+    } catch (error) {
+      throw new VaultSyncError("remote-envelope-invalid", `${error.message} Nada foi enviado.`);
+    }
+    const revisionFloor = Math.max(
+      Number(localState?.lastSyncRevision) || 0,
+      Number(localRevisionFloor) || 0
+    );
+    if (!unifyLocal && !rotateReplace && !allowRollback
+      && revisionFloor > 0 && Number(remoteEnvelope.revision) < revisionFloor) {
+      throw new VaultSyncError(
+        "remote-rollback",
+        "A cópia do Drive voltou no tempo: ela é uma versão antiga, anterior à última sincronização deste aparelho. A sincronização parou para não ressuscitar registros. Confira o outro aparelho antes de continuar. Nada foi enviado."
+      );
     }
 
     const declaredRemoteVaultId = remoteEnvelope.vaultId || null;
@@ -2333,7 +2695,7 @@ export async function synchronizeVault({
         "O cofre encontrado no Drive não é o cofre pareado com este aparelho. Confira a conta Google pessoal e o Client ID. Nada foi enviado."
       );
     }
-    if (mode === "sync" && localState?.vaultId && knownRemoteVaultId && localState.vaultId !== knownRemoteVaultId) {
+    if ((mode === "sync" || rotateReplace) && localState?.vaultId && knownRemoteVaultId && localState.vaultId !== knownRemoteVaultId) {
       throw new VaultSyncError(
         "vault-identity-mismatch",
         "Este aparelho e o Drive estão com cofres diferentes. A sincronização parou para não misturar bases. Nada foi enviado."
@@ -2352,8 +2714,11 @@ export async function synchronizeVault({
       );
     }
 
-    let unlocked;
-    if (remoteRecovery || unifyLocal) {
+    let unlocked = null;
+    if (rotateReplace) {
+      phase("substituindo-rotacao");
+      unlocked = { state: normalizeState(localState), session: cloneVaultSession(localSession) };
+    } else if (remoteRecovery || unifyLocal) {
       phase(unifyLocal ? "conferindo-posse" : "recuperando");
       try {
         unlocked = await recoverVaultEnvelope(recoveryKey, remoteEnvelope);
@@ -2383,7 +2748,7 @@ export async function synchronizeVault({
         "O cofre encontrado no Drive não é o cofre pareado com este aparelho. Confira a conta Google pessoal e o Client ID. Nada foi enviado."
       );
     }
-    if (mode === "sync" && localState?.vaultId && explicitRemoteVaultId && localState.vaultId !== explicitRemoteVaultId) {
+    if ((mode === "sync" || rotateReplace) && localState?.vaultId && explicitRemoteVaultId && localState.vaultId !== explicitRemoteVaultId) {
       throw new VaultSyncError(
         "vault-identity-mismatch",
         "Este aparelho e o Drive estão com cofres diferentes. A sincronização parou para não misturar bases. Nada foi enviado."
@@ -2394,7 +2759,14 @@ export async function synchronizeVault({
     let candidate;
     let candidateSession;
     let remoteVaultId;
-    if (unifyLocal) {
+    if (rotateReplace) {
+      candidate = normalizeState(structuredClone(localState));
+      candidateSession = cloneVaultSession(localSession);
+      remoteVaultId = candidate.vaultId || candidateSession.vaultId || explicitRemoteVaultId;
+      candidate.vaultId = remoteVaultId;
+      candidateSession.vaultId = remoteVaultId;
+      candidateSession.password = password;
+    } else if (unifyLocal) {
       // A abertura remota acima só prova posse. Registros remotos não são mesclados.
       candidate = normalizeState(structuredClone(localState));
       candidateSession = cloneVaultSession(localSession);
@@ -2420,6 +2792,9 @@ export async function synchronizeVault({
     candidate.lastSyncAt = syncedAt;
     candidate.lastSyncRevision = candidate.revision;
     candidate.lastBackupAt = syncedAt;
+    if (!rotateReplace && unlocked?.session?.rawDataKey && unlocked.session.rawDataKey !== candidateSession.rawDataKey) {
+      unlocked.session.rawDataKey.fill(0);
+    }
     const envelope = await encryptStateWithSession(
       candidateSession,
       candidate,
@@ -2427,6 +2802,7 @@ export async function synchronizeVault({
     );
 
     const needsUpload = unifyLocal
+      || rotateReplace
       || remoteRecovery
       || mode === "sync"
       || !remoteEnvelope.vaultId
@@ -2491,8 +2867,10 @@ export async function synchronizeVault({
       session: candidateSession,
       envelope,
       remoteFile: uploadedFile || after[0],
-      action: unifyLocal
-        ? "unified-local"
+      action: rotateReplace
+        ? "rotated-replaced"
+        : unifyLocal
+          ? "unified-local"
         : remoteRecovery
           ? (mode === "entry" ? "recovered-entered" : "recovered-synchronized")
           : (mode === "entry" ? "entered" : "synchronized"),
@@ -2544,14 +2922,24 @@ export function buildDaySummary(state, referenceDate = new Date()) {
   return lines.join("\n");
 }
 
-export function cleanedCycleState(state) {
+export function cleanedCycleState(inputState) {
+  const state = normalizeState(inputState);
   const clean = emptyState(state.deviceId || uid("aparelho"));
+  const startedAt = nowIso();
   clean.vaultId = state.vaultId || clean.vaultId;
   clean.createdAt = state.createdAt || clean.createdAt;
+  clean.updatedAt = startedAt;
   clean.revision = (state.revision || 1) + 1;
-  clean.lastBackupAt = nowIso();
-  clean.lastSyncAt = null;
-  clean.lastSyncRevision = null;
+  clean.lastBackupAt = startedAt;
+  clean.lastSyncAt = state.lastSyncAt || null;
+  clean.lastSyncRevision = state.lastSyncRevision ?? null;
+  clean.cycleEpoch = {
+    id: uid("ciclo"),
+    seq: (Number(state.cycleEpoch?.seq) || 0) + 1,
+    startedAt
+  };
+  clean.credentialEpoch = structuredClone(state.credentialEpoch);
+  clean.resolvedConflicts = structuredClone(state.resolvedConflicts || []);
   clean.exportHistory = [];
   clean.documentConfig = normalizeDocumentConfig(state.documentConfig);
   return normalizeState(clean);

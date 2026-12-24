@@ -1,10 +1,10 @@
-# Tutoria PEI: protótipo v0.2.8
+# Tutoria PEI: protótipo v0.2.9
 
 Protótipo pessoal do Prof. Alê para acompanhar tutorados do PEI. Esta versão usa somente estudantes fictícios e serve para homologação da experiência, do cofre cifrado, do backup e da sincronização entre celular e laptop.
 
 Não cadastre aluno real neste protótipo. A base real de 2027 deve começar limpa, em cofre novo, depois da homologação completa.
 
-Estado em 24/12/2026: a v0.2.8 corrige a armadilha de senha entre aparelhos. Existe uma senha única do cofre: entrar pelo Drive não troca a senha, e recuperação com chave só deve ser usada quando a senha atual foi esquecida, porque a nova senha passa a valer no Drive e nos aparelhos sincronizados depois. Se a cópia local estiver desatualizada e recusar a senha atual, a tela orienta entrar pelo cofre existente do Drive com a mesma senha, sem redefinir, substituindo o envelope local pelo íntegro. A tela inicial ganha Mostrar senha e diagnóstico não secreto do envelope local. Senhas novas são normalizadas em Unicode NFC e a abertura aceita variantes compostas/decompostas de acentos sem quebrar envelopes existentes. Ela preserva unificação explícita, Mostrar senhas na recuperação, FIAP homologada, navegação móvel, conflito sem duplicação e exclusão lógica sem ressurreição da PR #1. A sincronização real nos dois sentidos foi homologada por Alê em 24/12/2026, só com dados fictícios. Falta ele confirmar a reabertura local na v0.2.8 após entrar pelo Drive.
+Estado em 24/12/2026: a v0.2.9 reúne correções de ciclo de vida e rotação de chaves, preservando senha única, unificação explícita, FIAP homologada, navegação móvel, conflito sem duplicação e exclusão lógica da PR #1. A limpeza de ciclo vira época sincronizável, resoluções de conflito ficam registradas, há caminho explícito de rotação após comprometimento com nova chave de dados e nova chave de recuperação, edição fica bloqueada durante a sincronização, outra aba bloqueia esta, o bloqueio limpa também selects e metadados, envelopes são validados antes de derivar chave, cópia antiga do Drive não volta no tempo sem aviso e o documento nasce fechado. A sincronização real nos dois sentidos foi homologada por Alê em 24/12/2026, só com dados fictícios. A v0.2.9 ainda precisa da homologação dele nos aparelhos.
 
 ## Princípio central herdado da v0.2.3
 
@@ -19,7 +19,7 @@ Existe um único cofre, com uma única identidade, uma única senha, uma única 
 ## O que já funciona
 
 - Criação e abertura de cofre com senha e chave de recuperação real.
-- Envelope v2 com chave de dados aleatória envolvida separadamente pela senha e pela chave de recuperação, usando PBKDF2 e AES-GCM. Cofres antigos v0.1 e v0.2 continuam abrindo com senha.
+- Envelope v2 com chave de dados aleatória envolvida separadamente pela senha e pela chave de recuperação, usando PBKDF2 com 600 mil iterações nas novas proteções e AES-GCM com metadados autenticados nos envelopes novos. Cofres antigos v0.1 e v0.2 continuam abrindo com senha, e parâmetros fora de faixa segura são recusados antes da derivação.
 - Identidade única do cofre no estado, no envelope e nos metadados do arquivo do Drive.
 - Entrada do segundo aparelho pelo cofre existente do Drive, adotando a sessão remota e a mesma chave de recuperação.
 - Painéis de recuperação com Mostrar senhas, indicador ao vivo de conferência, aviso de troca global da senha e preservação da chave em erro local de confirmação.
@@ -31,7 +31,7 @@ Existe um único cofre, com uma única identidade, uma única senha, uma única 
 - Proteção contra clique duplo, sincronização simultânea, múltiplos arquivos remotos, conta pareada vazia, identidade diferente e mudança concorrente no Drive.
 - Estado visível de alterações pendentes de envio.
 - Código curto do cofre para conferir se celular e laptop estão na mesma base.
-- Bloqueio manual e automático após 5 minutos, com aviso 1 minuto antes. Ao bloquear, diálogos fecham e textos legíveis são limpos da tela.
+- Bloqueio manual e automático após 5 minutos, com aviso 1 minuto antes, inclusive cancelando sincronização pendurada nesta aba. Ao bloquear, diálogos fecham e textos, selects, metadados e opt-ins legíveis são limpos da tela. Bloquear em uma aba bloqueia as outras abas abertas.
 - Painel com alertas de cuidado: faltas seguidas, combinado vencido, convocação sem retorno, tutoria individual antiga, nota baixa, backup vencido e valorização pendente.
 - Cadastro e edição de tutorado fictício, responsável, telefones, canal que mais funciona com a família, data de atualização do telefone, endereço restrito, sonho, Projeto de Vida, virtudes, pontos de atenção, protagonismo, plano de cuidado e observações.
 - Presença na tutoria por data: presente, falta ou justificada, com nota curta observável opcional. Sem humor, gráfico ou etiqueta permanente.
@@ -46,29 +46,28 @@ Existe um único cofre, com uma única identidade, uma única senha, uma única 
 - Histórico de gerações dentro do cofre cifrado, com versão sequencial, data, escopo, formato, destinatário, período de notas, contagens, referência à geração anterior comparável e identificação de itens novos, alterados ou removidos do recorte.
 - Documento com capa, resumo geral quando todos, seção por tutorado, FE 1, acompanhamento, frequência na tutoria, notas de 1º a 4º bimestre, 5º conceito, registros permitidos e FE 2 coletiva, conforme blocos selecionados.
 - Planilha XLSX gerada no aparelho, sem biblioteca externa, com abas Capa, Resumo, Tutorados, Frequência, Notas_5_conceito, Registros, FE2_Coletiva, FE1 por tutorado quando o bloco está selecionado e aba FIAP por tutorado quando o modelo FIAP ou o bloco FIAP está selecionado.
-- Relatório para gestão fechado por padrão: nenhum bloco e nenhum registro começam marcados. Telefone do responsável só entra com marcação separada. `details` legado não entra automaticamente.
-- Exportação e importação de backup cifrado, com bloqueio de backup de outro cofre quando as identidades são conhecidas.
+- Relatório para gestão e documento acumulativo fechados por padrão: nenhum bloco e nenhum registro começam marcados, e o documento nasce individual. Telefone do responsável só entra com marcação separada. `details` legado não entra automaticamente.
+- Exportação e importação de backup cifrado, com validação de tamanho e parâmetros, bloqueio de backup de outro cofre e recusa de backup de ciclo anterior ao ciclo limpo atual.
 - Mesclagem com preservação de versão divergente como conflito, sem duplicar o mesmo conflito em merge repetido, e tela de resolução lado a lado.
 - Exclusão lógica já registrada no estado propaga no merge sem ressuscitar o tutorado em sincronização repetida.
-- Arquivamento de ciclo letivo com download cifrado. A limpeza da base ativa só é liberada após confirmação expressa de arquivo salvo.
+- Arquivamento de ciclo letivo com download cifrado. A limpeza da base ativa só é liberada após confirmação expressa de arquivo salvo e cria uma época de ciclo sincronizável: sincronizar depois com cópia antiga não traz tutorados, registros, presença, notas, conflitos nem histórico do ciclo limpo. Resolução de conflito também fica registrada e não reabre pela cópia antiga.
+- Rotação após comprometimento em Cofre e Drive: gera nova chave de dados e nova chave de recuperação, recifra o cofre, substitui a cópia do Drive e orienta apagar backups antigos, porque cópias antigas continuam legíveis por quem tinha a credencial antiga.
 - Interface móvel sem estouro horizontal, com navegação em 3 colunas no celular, rótulos legíveis e alvos de toque de pelo menos 44 px.
 - Service worker com navegação buscando rede primeiro e voltando ao cache quando offline. Arquivo único não tenta registrar service worker.
 - Auditoria pré-GitHub local e `.gitignore` para cofres, backups e arquivos de ciclo.
 
-## O que a v0.2.8 ainda não resolve
+## O que a v0.2.9 ainda não resolve
 
 Estes itens continuam para versão futura ou homologação posterior:
 
-- interface completa de exclusão individual, tombstones para todos os tipos de registro e barreira completa contra ressurreição após limpeza de ciclo;
-- garantia completa de que conflito já resolvido nunca retorne em qualquer sequência de sincronização;
+- interface completa de exclusão individual de cada registro;
 - presença e nota deduplicadas por chave natural;
-- rotação completa de senha, chave de recuperação e chave de dados após comprometimento;
-- validação forte de envelope e esquema importado;
 - persistência local transacional ou com slot anterior;
 - política completa de minimização, retenção, acesso, correção e exclusão;
 - acessibilidade completa, instalação PWA comprovada e impressão física homologada;
 - conferência do modelo FIAP gerado contra o uso real da nova escola, quando ela for conhecida;
 - homologação física do PDF, da planilha e da impressão nos aparelhos do capitão;
+- origem própria para a ferramenta: hoje a página publicada pode dividir a origem do GitHub Pages com outros projetos do mesmo usuário, e armazenamento do navegador é por origem compartilhada. A cifra protege o conteúdo, mas uma origem própria continua sendo a correção estrutural desse limite. A página declara uma política de segurança de conteúdo para os scripts conhecidos, sem inventar cabeçalho que o GitHub Pages não permite configurar aqui;
 - uso com turma real.
 
 ## Testes automatizados
@@ -80,7 +79,7 @@ node tests.mjs
 node audit-pre-github.mjs .
 ```
 
-A suíte v0.2.8 cobre o núcleo anterior e acrescenta regressões para:
+A suíte v0.2.9 cobre o núcleo anterior e acrescenta regressões para:
 
 - busca por termos, prefixo, ordem e acento;
 - relatório fechado por padrão, telefone opcional e `details` legado bloqueado;
@@ -120,9 +119,16 @@ A suíte v0.2.8 cobre o núcleo anterior e acrescenta regressões para:
 - falha de upload na unificação sem alterar estado ou sessão locais;
 - painel de unificação com confirmação expressa, chave mantida em erro local e limpeza no bloqueio;
 - recuperação no celular com a mesma senha visual em Unicode decomposto, entrada do laptop pelo Drive sem redefinir, substituição do envelope local, reabertura local e sincronização de volta mantendo wrap e senha;
-- UI de senha única, Mostrar senha principal, aviso de recuperação e guia para aparelho desatualizado.
+- UI de senha única, Mostrar senha principal, aviso de recuperação e guia para aparelho desatualizado;
+- limpeza de ciclo e resolução de conflito sem ressurreição pela cópia antiga, e importação de ciclo anterior recusada;
+- exclusão lógica vencendo relógio adiantado, preservando a outra versão para revisão;
+- rotação com nova chave de dados e nova recuperação, credenciais antigas recusadas inclusive em envelope remontado, e substituição da cópia do Drive sem mesclar a antiga;
+- validação de envelope, tamanho, parâmetros e metadados autenticados, com PBKDF2 de 600 mil iterações nas novas proteções;
+- recusa de cópia antiga do Drive abaixo da última revisão sincronizada;
+- documento fechado por padrão e estado malformado saneado com quarentena contada;
+- UI de rotação, bloqueio de edição durante sincronização, detecção de outra aba, prazo absoluto, troca de Client ID com confirmação e service worker sem guardar resposta de erro.
 
-A suíte reconciliada tem 55 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
+A suíte reconciliada tem 64 testes. Os testes usam Drive falso e dados fictícios. Eles não substituem a homologação real entre laptop e celular.
 
 ## Documentos acumulativos
 
@@ -156,8 +162,8 @@ No PDF, cada FIAP ocupa uma página A4 paisagem. Na planilha, cada tutorado ganh
 
 O capitão homologou este roteiro em 23/12/2026 e relatou todos ok: individual, todos, PDF, XLSX, celular e bloqueio. Faça novas conferências somente com dados fictícios.
 
-1. Abra a v0.2.8 local ou o arquivo único e crie ou abra a demonstração fictícia.
-2. Confira a versão v0.2.8 depois de abrir o cofre.
+1. Abra a v0.2.9 local ou o arquivo único e crie ou abra a demonstração fictícia.
+2. Confira a versão v0.2.9 depois de abrir o cofre.
 3. Em Nota e frequência, lance um 5º conceito fictício e confira que ele aparece na ficha sem virar tendência.
 4. Abra Documentos e gere PDF de todos para gestão. Confira capa, versão v1, resumo, FE 1, acompanhamento, frequência, notas com 5º conceito, registros compartilháveis e FE 2.
 5. Gere XLSX de todos para gestão e abra a planilha. Confira as abas e se não há telefone, endereço, restrito ou leitura do tutor.
@@ -197,7 +203,7 @@ Faça somente com dados fictícios.
 
 ### No laptop
 
-1. Abra a v0.2.8 publicada no laptop e confirme a versão visível depois de abrir o cofre.
+1. Abra a v0.2.9 publicada no laptop e confirme a versão visível depois de abrir o cofre.
 2. Abra o cofre fictício existente ou crie a demonstração se este for o primeiro aparelho.
 3. Confira em Cofre e Drive: versão visível, código do cofre e estado de envio.
 4. Crie ou confira o tutorado fictício `Teste Sync Laptop 2212`, turma `TESTE`.
@@ -206,7 +212,7 @@ Faça somente com dados fictícios.
 
 ### No celular
 
-1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.8 depois de abrir o cofre.
+1. Abra o endereço publicado atualizado e confirme que a tela mostra v0.2.9 depois de abrir o cofre.
 2. Na tela inicial, digite a mesma senha do cofre do laptop.
 3. Cole o mesmo Client ID usado no laptop.
 4. Toque em Entrar com cofre existente do Drive.
@@ -246,7 +252,7 @@ Checklist:
 1. Rodar `node tests.mjs` e `node audit-pre-github.mjs .`. Erro da auditoria bloqueia a publicação.
 2. Conferir que só entram código, documentação, testes e dados fictícios.
 3. Publicar `index.html`, `styles.css`, `app.js`, `core.js`, `manifest.webmanifest`, `icon.svg` e `sw.js` na mesma pasta.
-4. Confirmar cache `tutoria-pei-prototipo-v0.2.8` e arquivos com query `v=0.2.8`.
+4. Confirmar cache `tutoria-pei-prototipo-v0.2.9` e arquivos com query `v=0.2.9`.
 5. Abrir no laptop e no celular, confirmar versão visível e código do cofre.
 6. Repetir marcador ida e volta somente com dados fictícios.
 7. Só depois da homologação completa criar o cofre real limpo de 2027.

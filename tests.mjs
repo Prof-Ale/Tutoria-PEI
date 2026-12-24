@@ -33,7 +33,12 @@ import {
   unlockVaultEnvelope,
   vaultCode,
   vaultEnvelopeDiagnostic,
-  welcomingTemplate
+  welcomingTemplate,
+  assertImportCompatible,
+  rotateVaultCredentials,
+  validateVaultEnvelope,
+  PBKDF2_ITERATIONS,
+  MAX_ENVELOPE_BYTES
 } from "./core.js";
 
 let passed = 0;
@@ -144,7 +149,7 @@ await test("migração v0.1 preserva details legado e cria campos da v0.2", () =
     conflicts: []
   };
   const migrated = normalizeState(legacy);
-  assert.equal(migrated.schema, 4);
+  assert.equal(migrated.schema, 5);
   assert.deepEqual(migrated.exportHistory, []);
   assert.equal(migrated.students[0].guardianPreferredChannel, "");
   assert.equal(migrated.students[0].guardianPhoneUpdatedAt, "");
@@ -834,7 +839,8 @@ await test("5º conceito entra no documento sem virar quinto bimestre na tendên
     studentId: "aluno-ficticio-1",
     recipient: "gestao",
     format: "pdf",
-    throughTerm: 5
+    throughTerm: 5,
+    blocks: { grades: true }
   }, "2026-12-23T12:00:00.000Z");
   const row = documentPackage.students[0].gradeMatrix.find((item) => item.subject === "Matemática");
   assert.equal(row.terms[5], 7.8);
@@ -889,7 +895,7 @@ await test("documento da gestão filtra telefone, endereço, restrito, leitura e
 
 await test("gerações acumulativas versionam, apontam anterior e identificam novidades", () => {
   let state = seedFictionalState();
-  const options = { scope: "todos", recipient: "gestao", format: "pdf", throughTerm: 5 };
+  const options = { scope: "todos", recipient: "gestao", format: "pdf", throughTerm: 5, blocks: { guardian: true, fiap: true, fe1: true, acompanhamento: true, attendance: true, grades: true, events: true, collective: true } };
   const first = buildDocumentPackage(state, options, "2026-12-23T12:00:00.000Z");
   assert.equal(first.version, 1);
   assert.equal(first.previousVersion, null);
@@ -1022,7 +1028,7 @@ await test("XLSX local é ZIP válido com abas, FE1, FE2 e nota numérica", () =
 
 await test("FIAP nasce com padrões EF e EM, escola configurável e marcações fictícias", () => {
   const state = seedFictionalState();
-  assert.equal(state.schema, 4);
+  assert.equal(state.schema, 5);
   assert.equal(state.documentConfig.schoolName, "Escola a definir");
   assert.ok(!JSON.stringify(state.documentConfig).includes("Milton de Tolosa"));
   assert.deepEqual(state.documentConfig.subjectsEF, FIAP_SUBJECTS_EF);
@@ -1045,7 +1051,7 @@ await test("migração antiga sem FIAP e sem configuração cria padrões sem no
   old.schema = 3;
   for (const student of old.students) delete student.fiap;
   const migrated = normalizeState(old);
-  assert.equal(migrated.schema, 4);
+  assert.equal(migrated.schema, 5);
   assert.equal(migrated.documentConfig.schoolName, "Escola a definir");
   assert.equal(migrated.students[0].fiap.stage, "EF");
   assert.equal(migrated.students[2].fiap.stage, "EM");
@@ -1411,7 +1417,7 @@ await test("recuperação mostra senhas, confere ao vivo e validação local nã
     'id="lockDrivePasswordMatch"',
     "Aguardando confirmação da nova senha."
   ]) assert.ok(index.includes(expected), `index sem ${expected}`);
-  assert.equal((index.match(/autocomplete="off" autocapitalize="none" spellcheck="false"/g) || []).length, 5);
+  assert.equal((index.match(/autocomplete="off" autocapitalize="none" spellcheck="false"/g) || []).length, 7);
   for (const expected of [
     "function setDriveRecoveryPasswordVisibility",
     "function updateDriveRecoveryPasswordMatch",
@@ -1766,7 +1772,7 @@ await test("UI v0.2.8 orienta senha única, mostrar senha e entrada pelo Drive s
     "aparelho desatualizado",
     "sem trocar a senha e sem gerar outra chave"
   ]) assert.ok(index.includes(expected), `index sem ${expected}`);
-  assert.equal((index.match(/password-reset-warning/g) || []).length, 2);
+  assert.equal((index.match(/password-reset-warning/g) || []).length, 3);
   for (const expected of [
     "function setMainPasswordVisibility",
     "function localVaultDiagnosticText",
@@ -1795,6 +1801,178 @@ await test("UI v0.2.8 orienta senha única, mostrar senha e entrada pelo Drive s
     app.indexOf("function setDriveRecoveryPasswordVisibility")
   );
   assert.ok(!failureGuide.includes("lockDriveClientId"), "guia não deve apagar nem trocar Client ID");
+});
+
+
+await test("v0.2.9 limpar ciclo e mesclar cópia antiga não ressuscita base nem histórico", () => {
+  const old = seedFictionalState();
+  old.exportHistory = [{ id: "geracao-antiga", version: 1, generatedAt: "2026-12-20T12:00:00.000Z" }];
+  const clean = cleanedCycleState(old);
+  assert.ok(clean.cycleEpoch.seq > (old.cycleEpoch?.seq || 0));
+  const merged = mergeStates(clean, old);
+  assert.equal(merged.students.length, 0);
+  assert.equal(merged.events.length, 0);
+  assert.equal(merged.attendance.length, 0);
+  assert.equal(merged.grades.length, 0);
+  assert.equal(merged.conflicts.length, 0);
+  assert.equal(merged.exportHistory.length, 0);
+  assert.throws(() => assertImportCompatible(clean, old), /ciclo anterior/);
+});
+
+await test("v0.2.9 resolver conflito e mesclar cópia antiga não reabre", () => {
+  const local = seedFictionalState();
+  const remote = structuredClone(local);
+  const eventId = local.events[0].id;
+  local.events[0].fact = "Fato resolvido";
+  local.events[0].updatedAt = "2027-02-11T12:00:00.000Z";
+  remote.events[0].fact = "Fato antigo";
+  remote.events[0].updatedAt = "2027-02-10T12:00:00.000Z";
+  const merged = mergeStates(local, remote);
+  const conflict = merged.conflicts.find((item) => item.recordId === eventId && item.preservedVersion?.fact === "Fato antigo");
+  const resolved = resolveConflict(merged, conflict.id, "keep-active");
+  const again = mergeStates(resolved, remote);
+  assert.ok(!again.conflicts.some((item) => item.recordId === eventId && item.preservedVersion?.fact === "Fato antigo"));
+  assert.equal(again.events.find((item) => item.id === eventId).fact, "Fato resolvido");
+});
+
+await test("v0.2.9 exclusão lógica vence relógio adiantado sem apagar versão para revisão", () => {
+  const local = seedFictionalState();
+  const remote = structuredClone(local);
+  local.students[0].notes = "Edição de relógio adiantado";
+  local.students[0].updatedAt = "2035-01-01T00:00:00.000Z";
+  remote.students[0].deletedAt = "2027-01-01T00:00:00.000Z";
+  remote.students[0].updatedAt = "2027-01-01T00:00:00.000Z";
+  const merged = mergeStates(local, remote);
+  assert.ok(merged.students[0].deletedAt);
+  assert.ok(merged.conflicts.some((item) => item.recordId === local.students[0].id));
+});
+
+await test("v0.2.9 rotação troca chave de dados e recuperação e invalida credenciais antigas remontadas", async () => {
+  const created = await createVault("senha-antiga-longa-123", seedFictionalState());
+  const rotated = await rotateVaultCredentials(created.state, "senha-nova-longa-456");
+  assert.equal(rotated.state.vaultId, created.state.vaultId);
+  assert.notEqual(rotated.recoveryKey, created.recoveryKey);
+  assert.notDeepEqual(rotated.session.rawDataKey, created.session.rawDataKey);
+  await unlockVaultEnvelope("senha-nova-longa-456", rotated.envelope);
+  await recoverVaultEnvelope(rotated.recoveryKey, rotated.envelope);
+  await assert.rejects(() => unlockVaultEnvelope("senha-antiga-longa-123", rotated.envelope), /Senha incorreta/);
+  await assert.rejects(() => recoverVaultEnvelope(created.recoveryKey, rotated.envelope), /incorreta|danificado/);
+  const remounted = structuredClone(rotated.envelope);
+  remounted.kdf = structuredClone(created.envelope.kdf);
+  remounted.wraps.password = structuredClone(created.envelope.wraps.password);
+  await assert.rejects(() => unlockVaultEnvelope("senha-antiga-longa-123", remounted), /Senha incorreta|danificado/);
+});
+
+await test("v0.2.9 rotação substitui Drive sem abrir cópia antiga com credencial nova", async () => {
+  const created = await createVault("senha-antiga-longa-123", seedFictionalState());
+  const drive = fakeDrive([remoteVaultFile(created.envelope, created.state.vaultId, "arquivo-rotacao")]);
+  const rotated = await rotateVaultCredentials(created.state, "senha-nova-longa-456");
+  const result = await synchronizeVault({
+    mode: "rotate-replace",
+    localState: rotated.state,
+    localSession: rotated.session,
+    password: "senha-nova-longa-456",
+    pairedVaultId: created.state.vaultId,
+    drive
+  });
+  assert.equal(result.action, "rotated-replaced");
+  assert.equal(drive.uploads, 1);
+  await unlockVaultEnvelope("senha-nova-longa-456", drive.files[0].envelope);
+  await assert.rejects(() => unlockVaultEnvelope("senha-antiga-longa-123", drive.files[0].envelope), /Senha incorreta/);
+});
+
+await test("v0.2.9 envelope valida parâmetros, tamanho e metadados autenticados", async () => {
+  assert.equal(PBKDF2_ITERATIONS, 600000);
+  const created = await createVault("senha-longa-de-teste-123", seedFictionalState());
+  assert.equal(created.envelope.kdf.iterations, 600000);
+  assert.equal(validateVaultEnvelope(created.envelope).valid, true);
+  for (const mutate of [
+    (e) => { e.version = 99; },
+    (e) => { e.kdf.iterations = 999999999; },
+    (e) => { e.kdf.iterations = 1000; },
+    (e) => { e.kdf.salt = "AA=="; },
+    (e) => { e.cipher.iv = "AA=="; },
+    (e) => { e.wraps.password.ciphertext = "AA=="; }
+  ]) {
+    const bad = structuredClone(created.envelope); mutate(bad);
+    assert.throws(() => validateVaultEnvelope(bad), /inválido|parâmetros/);
+    await assert.rejects(() => unlockVaultEnvelope("senha-longa-de-teste-123", bad), /inválido|parâmetros/);
+  }
+  assert.throws(() => validateVaultEnvelope(created.envelope, { byteLength: MAX_ENVELOPE_BYTES + 1 }), /grande|tamanho/);
+  const tampered = structuredClone(created.envelope);
+  tampered.revision += 100;
+  await assert.rejects(() => unlockVaultEnvelope("senha-longa-de-teste-123", tampered), /Senha incorreta|danificado/);
+});
+
+await test("v0.2.9 sincronização recusa rollback remoto menor que última revisão sincronizada", async () => {
+  const created = await createVault("senha-longa-de-teste-123", seedFictionalState());
+  const localState = structuredClone(created.state);
+  localState.revision = 20;
+  localState.lastSyncRevision = 20;
+  const drive = fakeDrive([remoteVaultFile(created.envelope, created.state.vaultId, "arquivo-rollback")]);
+  await assert.rejects(() => synchronizeVault({
+    mode: "sync",
+    localState,
+    localSession: created.session,
+    password: "senha-longa-de-teste-123",
+    pairedVaultId: created.state.vaultId,
+    drive
+  }), /versão antiga|rollback|voltou no tempo/);
+  assert.equal(drive.uploads, 0);
+});
+
+await test("v0.2.9 documento para gestão nasce fechado e estado malformado é saneado", () => {
+  const pkg = buildDocumentPackage(seedFictionalState(), { scope: "todos", recipient: "gestao" }, "2026-12-24T12:00:00.000Z");
+  assert.ok(Object.values(pkg.blocks).every((value) => value === false));
+  const normalized = normalizeState({
+    vaultId: "cofre-teste",
+    students: [null, { id: "a", name: 42, className: null }, { id: "a", name: "Duplicado", updatedAt: "2027-01-02T00:00:00.000Z" }, { name: "Sem id" }],
+    events: [{ id: "e", title: 7, date: null }, "lixo"],
+    attendance: [{ id: "p", studentId: "a", date: "2027-01-01", status: 3 }],
+    grades: [{ id: "g", studentId: "a", value: {} }],
+    conflicts: [null, { id: "c" }]
+  });
+  assert.equal(normalized.students.length, 1);
+  assert.equal(typeof normalized.students[0].name, "string");
+  assert.equal(normalized.events.length, 1);
+  assert.equal(typeof normalized.events[0].title, "string");
+  assert.ok(normalized.quarantineCount >= 3);
+});
+
+await test("v0.2.9 UI e service worker fecham famílias de segurança", async () => {
+  const app = await readFile(new URL("./app.js", import.meta.url), "utf8");
+  const index = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  const sw = await readFile(new URL("./sw.js", import.meta.url), "utf8");
+  const buildSingle = await readFile(new URL("./build-single.mjs", import.meta.url), "utf8");
+  assert.ok(buildSingle.includes("script-src 'unsafe-inline'"), "arquivo único precisa liberar o próprio script inline na CSP");
+  const core = await readFile(new URL("./core.js", import.meta.url), "utf8");
+  const readme = await readFile(new URL("./README.md", import.meta.url), "utf8");
+  for (const expected of [
+    "Rotacionar chaves após comprometimento",
+    "apague backups antigos",
+    "cópias antigas continuam legíveis",
+    "Content-Security-Policy",
+    "frase longa"
+  ]) assert.ok(index.includes(expected), `index sem ${expected}`);
+  for (const expected of [
+    "function assertMutationAllowed",
+    "storage",
+    "BroadcastChannel",
+    "lastKnownLocalEnvelope",
+    "OPERATION_TIMEOUT_MS",
+    "function clearDocumentControls",
+    "classFilter",
+    "eventStudent",
+    "vaultCode",
+    "driveClientId",
+    "confirmClientIdChange",
+    "rotate-replace",
+    "MAX_ENVELOPE_BYTES"
+  ]) assert.ok(app.includes(expected), `app sem ${expected}`);
+  assert.ok(sw.includes("response.ok"));
+  assert.ok(!core.includes("Math.random"));
+  assert.ok(readme.includes("origem compartilhada"));
+  assert.ok(!index.includes('id="docBlockFiap" type="checkbox" checked'));
 });
 
 

@@ -1,10 +1,10 @@
-const CACHE_NAME = "tutoria-pei-prototipo-v0.2.8";
+const CACHE_NAME = "tutoria-pei-prototipo-v0.2.9";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=0.2.8",
-  "./app.js?v=0.2.8",
-  "./core.js?v=0.2.8",
+  "./styles.css?v=0.2.9",
+  "./app.js?v=0.2.9",
+  "./core.js?v=0.2.9",
   "./manifest.webmanifest",
   "./icon.svg"
 ];
@@ -32,8 +32,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
+          }
           return response;
         })
         .catch(() => caches.match("./index.html"))
@@ -42,6 +44,12 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
+      if (response.ok) {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+      }
+      return response;
+    }))
   );
 });
