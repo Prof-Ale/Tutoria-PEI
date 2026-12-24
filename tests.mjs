@@ -946,17 +946,20 @@ await test("merge repetido não duplica conflito já preservado entre aparelhos"
   remote.students[0].notes = "Registro atualizado no aparelho B.";
   remote.students[0].updatedAt = "2026-12-24T10:05:00.000Z";
 
+  const existingConflicts = base.conflicts.filter((item) =>
+    item.collection === "students" && item.recordId === local.students[0].id
+  ).length;
   const firstMerge = mergeStates(local, remote);
   const conflictsAfterFirstMerge = firstMerge.conflicts.filter((item) =>
     item.collection === "students" && item.recordId === local.students[0].id
   );
-  assert.equal(conflictsAfterFirstMerge.length, 1);
+  assert.equal(conflictsAfterFirstMerge.length, existingConflicts + 1);
 
   const secondMerge = mergeStates(firstMerge, remote);
   const conflictsAfterSecondMerge = secondMerge.conflicts.filter((item) =>
     item.collection === "students" && item.recordId === local.students[0].id
   );
-  assert.equal(conflictsAfterSecondMerge.length, 1);
+  assert.equal(conflictsAfterSecondMerge.length, conflictsAfterFirstMerge.length);
   assert.equal(
     secondMerge.students.find((student) => student.id === local.students[0].id).notes,
     "Registro atualizado no aparelho B."
