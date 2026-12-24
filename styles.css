@@ -884,9 +884,6 @@ input, select, textarea { overflow-wrap: anywhere; }
   .document-table-wrap { overflow: visible; }
 }
 .document-controls .form-grid { grid-template-columns: minmax(0, 1fr); }
-@media (max-width: 640px) {
-  .nav-button { font-size: 0.68rem; padding-inline: 0.05rem; }
-}
 
 /* FIAP: edição acessível e impressão A4 paisagem */
 .fiap-layout { margin-top: 1rem; }
